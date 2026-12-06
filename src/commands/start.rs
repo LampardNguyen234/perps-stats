@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::signal;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 use tokio::time::{interval, Duration};
 
 use super::common::get_supported_exchanges;
@@ -96,6 +96,12 @@ pub struct StartArgs {
     /// Directory for Parquet orderbook storage
     #[arg(long, env = "PARQUET_DIR", default_value = "data/parquet")]
     pub parquet_dir: String,
+
+    /// Interval in seconds between rechecks of initially-unsupported symbols
+    /// against each exchange's live market list (picks up new listings without
+    /// a restart). 0 disables rechecking.
+    #[arg(long, default_value = "3600")]
+    pub symbol_recheck_interval: u64,
 }
 
 /// Load symbols from file (supports both line-separated and comma-separated formats)
@@ -1065,12 +1071,108 @@ fn build_symbol_exchanges(
     (all_symbols, symbol_exchanges)
 }
 
+/// Periodically re-checks, per exchange, the originally-requested symbols that
+/// weren't supported at startup against that exchange's *live* market list
+/// (`get_markets()`, not the cached `is_supported()` check, which is filled once
+/// and never refreshed). Newly-listed symbols are added to the shared
+/// `exchange_symbols` map so the liquidity/ticker report tasks pick them up on
+/// their next cycle, with no restart needed.
+///
+/// Note: an exchange with zero supported symbols at startup never gets a
+/// client (see `clients_map` construction) and so is not covered here either;
+/// this only recovers "exchange already active, missing one symbol".
+async fn spawn_symbol_recheck_task(
+    requested_symbols: Vec<String>,
+    clients: Arc<HashMap<String, Box<dyn perps_core::IPerps + Send + Sync>>>,
+    exchange_symbols: Arc<RwLock<HashMap<String, Vec<String>>>>,
+    recheck_interval: u64,
+    shutdown: Arc<AtomicBool>,
+) -> Result<tokio::task::JoinHandle<Result<()>>> {
+    Ok(tokio::spawn(async move {
+        if recheck_interval == 0 {
+            tracing::info!("Symbol recheck disabled (interval=0)");
+            return Ok(());
+        }
+        tracing::info!(
+            "Starting symbol recheck task (interval: {}s)",
+            recheck_interval
+        );
+
+        let mut tick = interval(Duration::from_secs(recheck_interval));
+
+        loop {
+            tokio::select! {
+                _ = tick.tick() => {}
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                    if shutdown.load(Ordering::Relaxed) {
+                        tracing::info!("Shutdown signal received for symbol recheck task");
+                        break;
+                    }
+                    continue;
+                }
+            }
+
+            for (exchange, client) in clients.iter() {
+                let tracked: std::collections::HashSet<String> = exchange_symbols
+                    .read()
+                    .await
+                    .get(exchange)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect();
+
+                let missing: Vec<String> = requested_symbols
+                    .iter()
+                    .filter(|s| !tracked.contains(*s))
+                    .cloned()
+                    .collect();
+                if missing.is_empty() {
+                    continue;
+                }
+
+                let live_markets = match client.get_markets().await {
+                    Ok(markets) => markets,
+                    Err(e) => {
+                        tracing::warn!(%exchange, error = %e, "Symbol recheck: failed to fetch live markets");
+                        continue;
+                    }
+                };
+                let live_symbols: std::collections::HashSet<String> =
+                    live_markets.into_iter().map(|m| m.symbol).collect();
+
+                let newly_supported: Vec<String> = missing
+                    .into_iter()
+                    .filter(|s| live_symbols.contains(s))
+                    .collect();
+                if newly_supported.is_empty() {
+                    continue;
+                }
+
+                tracing::info!(
+                    %exchange,
+                    symbols = ?newly_supported,
+                    "Symbol recheck: newly supported, adding to active set"
+                );
+                exchange_symbols
+                    .write()
+                    .await
+                    .entry(exchange.clone())
+                    .or_default()
+                    .extend(newly_supported);
+            }
+        }
+
+        Ok(())
+    }))
+}
+
 /// Spawn liquidity report task.
 ///
 /// Semaphore-gated work queue: at most `max_concurrent_symbols` symbols processed
 /// concurrently. For each symbol, all exchanges fire in parallel.
 async fn spawn_liquidity_report_task(
-    exchange_symbols: HashMap<String, Vec<String>>,
+    exchange_symbols: Arc<RwLock<HashMap<String, Vec<String>>>>,
     clients: Arc<HashMap<String, Box<dyn perps_core::IPerps + Send + Sync>>>,
     report_interval: u64,
     max_concurrent_symbols: usize,
@@ -1089,8 +1191,6 @@ async fn spawn_liquidity_report_task(
         let mut tick = interval(Duration::from_secs(report_interval));
         let aggregator = Aggregator::new();
 
-        let (all_symbols, symbol_exchanges) = build_symbol_exchanges(&exchange_symbols);
-
         loop {
             tokio::select! {
                 _ = tick.tick() => {}
@@ -1102,6 +1202,11 @@ async fn spawn_liquidity_report_task(
                     continue;
                 }
             }
+
+            // Re-read each cycle so symbols added by the recheck task are picked up
+            // without a restart.
+            let (all_symbols, symbol_exchanges) =
+                build_symbol_exchanges(&*exchange_symbols.read().await);
 
             // Capture a single batch timestamp (rounded to seconds) for all data in this cycle
             let batch_ts = Utc::now().with_nanosecond(0).unwrap();
@@ -1323,7 +1428,7 @@ async fn spawn_liquidity_report_task(
 /// Semaphore-gated work queue: at most `max_concurrent_symbols` symbols processed
 /// concurrently. For each symbol, all exchanges fire in parallel.
 async fn spawn_ticker_report_task(
-    exchange_symbols: HashMap<String, Vec<String>>,
+    exchange_symbols: Arc<RwLock<HashMap<String, Vec<String>>>>,
     clients: Arc<HashMap<String, Box<dyn perps_core::IPerps + Send + Sync>>>,
     report_interval: u64,
     max_concurrent_symbols: usize,
@@ -1338,8 +1443,6 @@ async fn spawn_ticker_report_task(
 
         let mut tick = interval(Duration::from_secs(report_interval));
 
-        let (all_symbols, symbol_exchanges) = build_symbol_exchanges(&exchange_symbols);
-
         loop {
             tokio::select! {
                 _ = tick.tick() => {}
@@ -1351,6 +1454,11 @@ async fn spawn_ticker_report_task(
                     continue;
                 }
             }
+
+            // Re-read each cycle so symbols added by the recheck task are picked up
+            // without a restart.
+            let (all_symbols, symbol_exchanges) =
+                build_symbol_exchanges(&*exchange_symbols.read().await);
 
             // Capture a single batch timestamp (rounded to seconds) for all data in this cycle
             let batch_ts = Utc::now().with_nanosecond(0).unwrap();
@@ -1664,6 +1772,22 @@ pub async fn execute(args: StartArgs) -> Result<()> {
         }
     }
     let clients = Arc::new(clients_map);
+
+    // Shared, mutable view of each exchange's currently-active symbols: lets the
+    // recheck task add newly-listed symbols without restarting the report tasks.
+    let exchange_symbols = Arc::new(RwLock::new(exchange_symbols));
+
+    // Spawn symbol recheck task: picks up symbols that weren't supported at
+    // startup but later get listed on an already-active exchange.
+    let recheck_task = spawn_symbol_recheck_task(
+        symbols.clone(),
+        clients.clone(),
+        exchange_symbols.clone(),
+        args.symbol_recheck_interval,
+        shutdown.clone(),
+    )
+    .await?;
+    tasks.push(recheck_task);
 
     // Spawn liquidity report task (parallel: semaphore-gated symbols, all exchanges per symbol)
     let liquidity_task = spawn_liquidity_report_task(
