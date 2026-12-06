@@ -183,6 +183,9 @@ pub enum Commands {
     /// Fetch funding rate history for a single symbol on a single exchange (live API)
     FundingHistory(crate::commands::funding::FundingHistoryArgs),
 
+    /// Compare cumulative funding rate (%) for a single symbol across exchanges and lookback windows (live API)
+    FundingCompare(crate::commands::funding::FundingCompareArgs),
+
     /// Export all database tables to CSV or Excel files
     Export(crate::commands::export::ExportArgs),
 
@@ -194,6 +197,9 @@ pub enum Commands {
 
     /// Generate a DB-backed report (Summary, Liquidity Depth, Spread, Slippage) mirroring the Grafana dashboards
     Report(crate::commands::report::ReportArgs),
+
+    /// Single-exchange, multi-symbol trend report: median liquidity/slippage/OI/volume per interval, plus whole-range volatility
+    Trend(crate::commands::trend::TrendArgs),
 
     /// Statistical analysis commands
     Stats {

@@ -109,7 +109,8 @@ async fn load_symbols(file_path: &str) -> Result<Vec<String>> {
             continue; // Skip empty lines and comments
         }
 
-        // Support comma-separated symbols on a single line
+        // Support comma-separated symbols on a single line. Global canonical form
+        // is uppercase; per-exchange aliases map to any case-sensitive wire format.
         if line.contains(',') {
             symbols.extend(
                 line.split(',')

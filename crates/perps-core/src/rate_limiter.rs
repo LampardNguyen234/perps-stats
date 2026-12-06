@@ -188,7 +188,7 @@ impl RateLimiter {
 
     /// Create preset rate limiter for Pacifica
     pub fn pacifica() -> Self {
-        Self::new(vec![RateLimit::per_minute(75)])
+        Self::new(vec![RateLimit::per_second(5), RateLimit::per_minute(50)])
     }
 
     /// Create preset rate limiter for Nano
@@ -267,17 +267,21 @@ impl RateLimiter {
         }
     }
 
-    /// Calculate how long to wait before the next request can be made
+    /// Reserve the next available slot and return when the caller must wait until.
     ///
-    /// Returns Duration::ZERO if the request can be made immediately,
-    /// otherwise returns the minimum time to wait to satisfy all rate limits.
-    async fn calculate_wait_time(&self) -> Duration {
+    /// Computing the wait time and recording the reservation happen under the
+    /// same lock acquisition, so concurrent callers each see the reservations
+    /// made before them. Doing this as two separate lock acquisitions (check,
+    /// then record) let concurrent callers all observe "no wait needed" before
+    /// any of them had recorded a timestamp, so bursts could blow straight
+    /// through the configured limit.
+    async fn reserve_slot(&self) -> Instant {
+        let now = Instant::now();
         if self.limits.is_empty() {
-            return Duration::ZERO;
+            return now;
         }
 
         let mut history = self.request_history.lock().await;
-        let now = Instant::now();
         let mut max_wait = Duration::ZERO;
 
         for (i, limit) in self.limits.iter().enumerate() {
@@ -297,7 +301,13 @@ impl RateLimiter {
             }
         }
 
-        max_wait
+        let scheduled = now + max_wait;
+        // Reserve this slot now, under the same lock, so the next concurrent
+        // caller's wait calculation accounts for it.
+        for queue in history.iter_mut() {
+            queue.push_back(scheduled);
+        }
+        scheduled
     }
 
     /// Execute a request with automatic rate limiting
@@ -333,24 +343,16 @@ impl RateLimiter {
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = anyhow::Result<T>>,
     {
-        // Calculate wait time
-        let wait_time = self.calculate_wait_time().await;
-
-        if wait_time > Duration::ZERO {
+        // Reserve a slot (atomic with the wait-time check) and wait for it.
+        let scheduled = self.reserve_slot().await;
+        let now = Instant::now();
+        if scheduled > now {
+            let wait_time = scheduled - now;
             tracing::debug!(
                 "Rate limiter: waiting {}ms before next request",
                 wait_time.as_millis()
             );
             tokio::time::sleep(wait_time).await;
-        }
-
-        // Record this request timestamp in all histories
-        {
-            let mut history = self.request_history.lock().await;
-            let now = Instant::now();
-            for queue in history.iter_mut() {
-                queue.push_back(now);
-            }
         }
 
         // Execute request

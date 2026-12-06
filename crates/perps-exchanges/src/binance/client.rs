@@ -211,9 +211,7 @@ impl BinanceClient {
                 if !response.status().is_success() {
                     let status = response.status();
                     let text = response.text().await?;
-                    return Err(
-                        BinanceError::ApiError(format!("HTTP {}: {}", status, text)).into(),
-                    );
+                    return Err(BinanceError::ApiError(format!("HTTP {}: {}", status, text)).into());
                 }
                 let data: serde_json::Value = response.json().await?;
                 let brackets = data["data"]["brackets"]
@@ -234,8 +232,7 @@ impl BinanceClient {
                     else {
                         continue;
                     };
-                    leverage_by_symbol
-                        .insert(symbol.to_string(), Decimal::new(tier1_leverage, 0));
+                    leverage_by_symbol.insert(symbol.to_string(), Decimal::new(tier1_leverage, 0));
                 }
                 Ok(leverage_by_symbol)
             })

@@ -6,8 +6,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
 use perps_core::types::*;
 use perps_core::{
-    execute_with_retry, DeltaOrderbookAdapter, IPerps, OrderbookStreamer, RateLimiter, RetryConfig,
-    WsOrderbookConfig, WsOrderbookManager,
+    execute_with_retry, fetch_orderbooks_escalating, DeltaOrderbookAdapter, EscalationConfig,
+    IPerps, OrderbookStreamer, RateLimiter, RetryConfig, WsOrderbookConfig, WsOrderbookManager,
 };
 use rust_decimal::Decimal;
 use std::str::FromStr;
@@ -437,81 +437,43 @@ impl IPerps for PacificaClient {
             }
         }
 
-        let symbol_clone = exchange_symbol.clone();
-        let self_fine = self.clone();
-        let self_mid = self.clone();
-        let self_coarse = self.clone();
-
-        let (fine_result, mid_result, coarse_result) = match symbol {
-            "ETH" | "BTC" => tokio::join!(
-                self_fine.fetch_orderbook_with_agg_level(&symbol_clone, 1),
-                self_mid.fetch_orderbook_with_agg_level(&symbol_clone, 10),
-                self_coarse.fetch_orderbook_with_agg_level(&symbol_clone, 100)
-            ),
-            _ => tokio::join!(
-                self_fine.fetch_orderbook_with_agg_level(&symbol_clone, 1),
-                self_mid.fetch_orderbook_with_agg_level(&symbol_clone, 20),
-                self_coarse.fetch_orderbook_with_agg_level(&symbol_clone, 100)
-            ),
+        // Thresholds tuned against Pacifica's real liquidity (median per-side notional at
+        // mid resolution is ~$140-230K, so $10M never fired in practice; one side clearing
+        // exit_bps/notional is enough — a book that is genuinely one-sided-deep, e.g. PUMP
+        // ask reaching tens of thousands of bps while bid is thin, isn't made more useful by
+        // a 3rd request when one side already has plenty).
+        const CONFIG: EscalationConfig = EscalationConfig {
+            min_bps: Decimal::from_parts(100, 0, 0, false, 0),
+            exit_bps: Decimal::from_parts(300, 0, 0, false, 0),
+            max_trade_notional: Decimal::from_parts(1_000_000, 0, 0, false, 0),
         };
 
-        // Collect successful orderbooks (ordered from finest to coarsest)
-        let mut orderbooks = Vec::new();
+        let mid_agg_level = if symbol == "BTC" { 10 } else { 20 };
         let timestamp = Utc::now();
+        let normalized_symbol = self.normalize_symbol(symbol);
 
-        if let Ok((mut fine_book, _)) = fine_result {
-            fine_book.symbol = self.normalize_symbol(symbol);
-            tracing::debug!(
-                "[Pacifica] ✓ Fine orderbook fetched for {} (notional={}): {} bids, {} asks | Best bid: {} @ {} | Best ask: {} @ {}",
-                symbol,
-                fine_book.total_notional().0,
-                fine_book.bids.len(),
-                fine_book.asks.len(),
-                fine_book.bids.first().map(|l| l.price).unwrap_or_default(),
-                fine_book.bids.first().map(|l| l.quantity).unwrap_or_default(),
-                fine_book.asks.first().map(|l| l.price).unwrap_or_default(),
-                fine_book.asks.first().map(|l| l.quantity).unwrap_or_default()
-            );
-            orderbooks.push(fine_book);
-        } else if let Err(e) = fine_result {
-            tracing::warn!("[Pacifica] Fine orderbook failed for {}: {}", symbol, e);
-        }
-
-        if let Ok((mut mid_book, _)) = mid_result {
-            mid_book.symbol = self.normalize_symbol(symbol);
-            tracing::debug!(
-                "[Pacifica] ✓ Mid orderbook fetched for {} (notional={}): {} bids, {} asks | Best bid: {} @ {} | Best ask: {} @ {}",
-                symbol,
-                mid_book.total_notional().0,
-                mid_book.bids.len(),
-                mid_book.asks.len(),
-                mid_book.bids.first().map(|l| l.price).unwrap_or_default(),
-                mid_book.bids.first().map(|l| l.quantity).unwrap_or_default(),
-                mid_book.asks.first().map(|l| l.price).unwrap_or_default(),
-                mid_book.asks.first().map(|l| l.quantity).unwrap_or_default()
-            );
-            orderbooks.push(mid_book);
-        } else if let Err(e) = mid_result {
-            tracing::warn!("[Pacifica] Mid orderbook failed for {}: {}", symbol, e);
-        }
-
-        if let Ok((mut coarse_book, _)) = coarse_result {
-            coarse_book.symbol = self.normalize_symbol(symbol);
-            tracing::debug!(
-                "[Pacifica] ✓ Coarse orderbook fetched for {} (notional={}): {} bids, {} asks | Best bid: {} @ {} | Best ask: {} @ {}",
-                symbol,
-                coarse_book.total_notional().0,
-                coarse_book.bids.len(),
-                coarse_book.asks.len(),
-                coarse_book.bids.first().map(|l| l.price).unwrap_or_default(),
-                coarse_book.bids.first().map(|l| l.quantity).unwrap_or_default(),
-                coarse_book.asks.first().map(|l| l.price).unwrap_or_default(),
-                coarse_book.asks.first().map(|l| l.quantity).unwrap_or_default()
-            );
-            orderbooks.push(coarse_book);
-        } else if let Err(e) = coarse_result {
-            tracing::warn!("[Pacifica] Coarse orderbook failed for {}: {}", symbol, e);
-        }
+        // Fetch sequentially, escalating to a coarser (wider-bucket) resolution only
+        // when the previous one didn't reach target and still has room to improve.
+        // Most symbols stop well short of paying for all 3 (fine/mid/coarse) against
+        // Pacifica's tight 75 req/min budget.
+        let orderbooks = fetch_orderbooks_escalating(
+            &[1, mid_agg_level, 100],
+            &CONFIG,
+            "Pacifica",
+            symbol,
+            |agg_level| {
+                let normalized_symbol = normalized_symbol.clone();
+                let exchange_symbol = exchange_symbol.clone();
+                async move {
+                    let (mut book, _) = self
+                        .fetch_orderbook_with_agg_level(&exchange_symbol, agg_level)
+                        .await?;
+                    book.symbol = normalized_symbol;
+                    Ok(book)
+                }
+            },
+        )
+        .await;
 
         // Ensure at least one orderbook was fetched
         if orderbooks.is_empty() {

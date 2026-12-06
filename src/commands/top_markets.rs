@@ -103,9 +103,14 @@ pub async fn execute(args: TopMarketsArgs) -> Result<()> {
         let interval = interval.clone();
         let methods = methods.clone();
         async move {
-            let result =
-                volatility::fetch_remote_klines(client.as_ref(), &symbol, &interval, Some(start), Some(end))
-                    .await;
+            let result = volatility::fetch_remote_klines(
+                client.as_ref(),
+                &symbol,
+                &interval,
+                Some(start),
+                Some(end),
+            )
+            .await;
             let prices = match result {
                 Ok(prices) if !prices.is_empty() => prices,
                 Ok(_) => return Volatility::empty(),
@@ -117,7 +122,8 @@ pub async fn execute(args: TopMarketsArgs) -> Result<()> {
 
             let mut vol = Volatility::empty();
             for method in &methods {
-                let (value, _) = volatility::calculate_volatility(&prices, *method, periods_per_year);
+                let (value, _) =
+                    volatility::calculate_volatility(&prices, *method, periods_per_year);
                 let value_pct = value.map(|v| v * 100.0);
                 match method {
                     VolatilityMethod::Realized => vol.realized_pct = value_pct,
@@ -222,7 +228,11 @@ fn display_table(
         Cell::new("PRICE"),
         Cell::new("CHG%"),
     ];
-    headers.extend(methods.iter().map(|method| Cell::new(method.display_name())));
+    headers.extend(
+        methods
+            .iter()
+            .map(|method| Cell::new(method.display_name())),
+    );
     table.set_titles(Row::new(headers));
 
     for (i, r) in ranked.iter().enumerate() {

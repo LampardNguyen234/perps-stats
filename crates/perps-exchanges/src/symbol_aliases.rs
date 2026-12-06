@@ -43,6 +43,19 @@ impl SymbolAliases {
             .unwrap_or(symbol)
     }
 
+    /// Resolve a global symbol to an exchange-specific base name, but only if an
+    /// explicit alias entry exists - unlike `resolve`, returns None rather than
+    /// passing the input through unchanged. Lets a caller distinguish "no alias
+    /// fired" from "alias fired but happened to resolve to matching text", which a
+    /// string-equality check on `resolve`'s output can't always do (e.g. an alias
+    /// target that case-insensitively matches the input).
+    pub fn resolve_exact(&self, exchange: &str, symbol: &str) -> Option<&str> {
+        self.forward
+            .get(&exchange.to_lowercase())
+            .and_then(|table| table.get(&symbol.to_uppercase()))
+            .map(|s| s.as_str())
+    }
+
     /// Unresolve an exchange-specific base name back to a global symbol.
     /// Returns the global symbol if a mapping exists, otherwise returns the input unchanged.
     pub fn unresolve<'a>(&'a self, exchange: &str, exchange_symbol: &'a str) -> &'a str {
@@ -64,11 +77,15 @@ impl SymbolAliases {
             let mut r_map = HashMap::new();
 
             for (global, exchange_name) in mappings {
-                let global_upper = global.to_uppercase();
-                // Map: Global (Upper) -> Exchange (Original)
-                f_map.insert(global_upper.clone(), exchange_name.clone());
-                // Map: Exchange (Original) -> Global (Upper)
-                r_map.insert(exchange_name, global_upper);
+                // Forward lookup key is uppercased so resolve() is case-insensitive on
+                // its input, but the stored value keeps the TOML's exact case (e.g.
+                // "kPEPE") - needed verbatim for the wire call on exchanges where it's
+                // case-sensitive (Hyperliquid, Nado).
+                f_map.insert(global.to_uppercase(), exchange_name.clone());
+                // Map: Exchange (Original) -> Global (Original case, not uppercased) -
+                // "kPEPE" is this project's canonical global spelling (see symbols.txt),
+                // not "KPEPE".
+                r_map.insert(exchange_name, global);
             }
 
             forward.insert(exchange_lower.clone(), f_map);
@@ -137,6 +154,12 @@ pub fn unresolve_alias<'a>(exchange: &str, exchange_symbol: &'a str) -> &'a str 
         .get()
         .map(|a| a.unresolve(exchange, exchange_symbol))
         .unwrap_or(exchange_symbol)
+}
+
+/// Resolve a global symbol against the loaded alias map, but only if an explicit
+/// alias entry exists for it (see `SymbolAliases::resolve_exact`).
+pub fn resolve_alias_exact(exchange: &str, symbol: &str) -> Option<&'static str> {
+    ALIASES.get().and_then(|a| a.resolve_exact(exchange, symbol))
 }
 
 #[cfg(test)]

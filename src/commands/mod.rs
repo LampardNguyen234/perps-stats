@@ -18,4 +18,5 @@ pub mod stats;
 pub mod stream;
 pub mod ticker;
 pub mod top_markets;
+pub mod trend;
 pub mod volatility;

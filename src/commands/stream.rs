@@ -180,8 +180,11 @@ pub async fn execute(args: StreamArgs) -> Result<()> {
                 .collect()
         }
         "hyperliquid" => {
-            // For Hyperliquid, symbols are simple uppercase (BTC, ETH, etc.)
-            args.symbols.iter().map(|s| s.to_uppercase()).collect()
+            // Hyperliquid symbols are mostly uppercase, but its "1000x" meme tokens
+            // (kPEPE, kSHIB, ...) are case-sensitive lowercase-k - use parse_symbol
+            // instead of blanket uppercasing so those survive.
+            let hl_client = perps_exchanges::hyperliquid::HyperliquidClient::new();
+            args.symbols.iter().map(|s| hl_client.parse_symbol(s)).collect()
         }
         "bybit" => {
             // For Bybit, use BTCUSDT format

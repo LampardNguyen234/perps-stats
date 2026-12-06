@@ -16,29 +16,28 @@ SKHYNIX = "SKHY"
 PLATINUM = "XPT"
 PALLADIUM = "XPD"
 BRENTOIL = "BZ"
-kPEPE = "1000PEPE"
+KPEPE = "1000PEPE"
 
 [binance]
 XCU = "COPPER"
 PLATINUM = "XPT"
 PALLADIUM = "XPD"
 BRENTOIL = "BZ"
-kPEPE = "1000PEPE"
+KPEPE = "1000PEPE"
 
 [bybit]
-kPEPE = "1000PEPE"
+KPEPE = "1000PEPE"
 
 [edgex]
 XCU = "COPPER"
 PLATINUM = "XPT"
 PALLADIUM = "XPD"
 BRENTOIL = "BZ"
-kPEPE = "1000PEPE"
+KPEPE = "1000PEPE"
 
 [extended]
 NVDA = "NVDA_24_5"
 AAPL = "AAPL_24_5"
-GOOGL = "GOOG"
 META = "META_24_5"
 HOOD = "HOOD_24_5"
 TSLA = "TSLA_24_5"
@@ -81,7 +80,8 @@ CL = "WTI"
 PLATINUM = "XPT"
 PALLADIUM = "XPD"
 URANIUM = "URA"
-kPEPE = "1000PEPE"
+KPEPE = "1000PEPE"
+PEARL = "PRL"
 # GBPUSD/EURUSD/AUDUSD/NZDUSD need no alias: Lighter's raw market name for these forex
 # pairs is the literal "<currency>USD" string itself, handled by the
 # LITERAL_USD_SYMBOLS special-case in crates/perps-exchanges/src/lighter/symbols.rs
@@ -90,6 +90,10 @@ kPEPE = "1000PEPE"
 [nado]
 XAU = "XAUT"
 CL = "WTI"
+# Nado's kPEPE ticker_id is case-sensitive lowercase-k (kPEPE-PERP_USDT0, not
+# KPEPE-PERP_USDT0) - alias needed so parse_symbol's casing survives, same issue
+# as Hyperliquid's "1000x" tokens. Global canonical name (left side) is KPEPE.
+KPEPE = "kPEPE"
 
 [pacifica]
 XCU = "COPPER"
@@ -116,8 +120,21 @@ EURUSD = "EUR"
 USDJPY = "JPY"
 SKHYNIX = "SKHX"
 
+[hyperliquid]
+# Hyperliquid's "1000x" meme tokens use a case-sensitive lowercase-k prefix on
+# the wire (kPEPE, not KPEPE). Global canonical name (left side) is uppercase;
+# resolve_alias_exact maps it to the exact wire spelling.
+KPEPE = "kPEPE"
+KSHIB = "kSHIB"
+KBONK = "kBONK"
+KLUNC = "kLUNC"
+KFLOKI = "kFLOKI"
+KDOGS = "kDOGS"
+KNEIRO = "kNEIRO"
+
 [risex]
 BRENTOIL = "BZ"
+KPEPE = "1000PEPE"
 
 [01]
 XAU = "PAXG"

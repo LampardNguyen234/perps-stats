@@ -293,7 +293,7 @@ fn validate_format(value: &str) -> Result<()> {
     }
 }
 
-fn parse_list(value: &str, uppercase: bool) -> Vec<String> {
+pub(crate) fn parse_list(value: &str, uppercase: bool) -> Vec<String> {
     let mut values = Vec::new();
     for item in value.split(',') {
         let item = item.trim();

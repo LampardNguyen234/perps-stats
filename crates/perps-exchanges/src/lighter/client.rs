@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeZone, Utc};
 use perps_core::{
     execute_with_retry, FundingRate, IPerps, Kline, Market, MarketStats, MultiResolutionOrderbook,
     OpenInterest, RateLimiter, RetryConfig, Ticker, Trade,
@@ -353,16 +353,78 @@ impl IPerps for LighterClient {
 
     async fn get_funding_rate_history(
         &self,
-        _symbol: &str,
-        _start_time: Option<DateTime<Utc>>,
-        _end_time: Option<DateTime<Utc>>,
-        _limit: Option<u32>,
+        symbol: &str,
+        start_time: Option<DateTime<Utc>>,
+        end_time: Option<DateTime<Utc>>,
+        limit: Option<u32>,
     ) -> Result<Vec<FundingRate>> {
-        // Lighter API doesn't provide historical funding rates endpoint
-        // Would need /fundings endpoint with proper filtering
-        Err(anyhow!(
-            "Funding rate history not yet implemented for Lighter"
-        ))
+        let symbol = self.parse_symbol(symbol);
+        let market_id = self.get_market_id(&symbol).await?;
+        let normalized = self.normalize_symbol(&symbol);
+
+        let end = end_time.unwrap_or_else(Utc::now);
+        let start = start_time.unwrap_or_else(|| end - chrono::Duration::days(7));
+        if start >= end {
+            return Err(anyhow!("start_time must be before end_time"));
+        }
+
+        // Lighter's /fundings endpoint ignores start_timestamp as a filter: it
+        // always returns the `count_back` most recent 1h-resolution entries
+        // ending at end_timestamp (start_timestamp is only validated as being
+        // before end_timestamp), and caps count_back at 750 entries per call.
+        // So page backwards from `end`, each call narrowing end_timestamp to
+        // just before the oldest entry returned by the previous call.
+        const RESOLUTION: &str = "1h";
+        const MAX_ENTRIES_PER_CALL: i64 = 750;
+        let max_total = limit.unwrap_or(10_000) as usize;
+
+        let mut rates = Vec::new();
+        let mut window_end = end;
+        while window_end > start && rates.len() < max_total {
+            let hours_remaining = ((window_end - start).num_seconds() as f64 / 3600.0).ceil() as i64;
+            let count_back = hours_remaining.clamp(1, MAX_ENTRIES_PER_CALL);
+            let window_start = window_end - chrono::Duration::hours(count_back);
+
+            let url = format!(
+                "{}/fundings?market_id={}&resolution={}&start_timestamp={}&end_timestamp={}&count_back={}",
+                self.base_url,
+                market_id,
+                RESOLUTION,
+                window_start.timestamp_millis(),
+                window_end.timestamp_millis(),
+                count_back,
+            );
+
+            let response: LighterResponse<FundingsResponse> = self.get(&url).await?;
+            if response.code != 200 {
+                return Err(anyhow!("Lighter API error: code {}", response.code));
+            }
+
+            let batch = response.data.fundings;
+            if batch.is_empty() {
+                break;
+            }
+
+            let oldest_ts = batch.iter().map(|entry| entry.timestamp).min().unwrap_or(0);
+            for entry in &batch {
+                if entry.timestamp >= start.timestamp() && entry.timestamp < end.timestamp() {
+                    rates.push(conversions::to_funding_rate_history(&normalized, entry)?);
+                }
+            }
+
+            let next_window_end = Utc
+                .timestamp_opt(oldest_ts - 1, 0)
+                .single()
+                .unwrap_or(start);
+            if next_window_end >= window_end {
+                break;
+            }
+            window_end = next_window_end;
+        }
+
+        rates.sort_by_key(|rate| rate.funding_time);
+        rates.truncate(max_total);
+        Ok(rates)
     }
 
     async fn get_open_interest(&self, symbol: &str) -> Result<OpenInterest> {

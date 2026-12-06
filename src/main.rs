@@ -184,6 +184,9 @@ async fn main() -> Result<()> {
         Commands::FundingHistory(args) => {
             commands::funding::execute(args).await?;
         }
+        Commands::FundingCompare(args) => {
+            commands::funding::execute_compare(args).await?;
+        }
         Commands::Export(args) => {
             commands::export::execute(args).await?;
         }
@@ -195,6 +198,9 @@ async fn main() -> Result<()> {
         }
         Commands::Report(args) => {
             commands::report::execute(args).await?;
+        }
+        Commands::Trend(args) => {
+            commands::trend::execute(args).await?;
         }
         Commands::Stats { command } => match command {
             StatsCommands::OiRate(args) => commands::stats::execute_oi_rate(args).await?,

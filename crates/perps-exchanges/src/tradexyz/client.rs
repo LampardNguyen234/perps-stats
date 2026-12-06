@@ -5,7 +5,10 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
 use perps_core::types::*;
-use perps_core::{execute_with_retry, IPerps, RateLimiter, RetryConfig};
+use perps_core::{
+    execute_with_retry, fetch_orderbooks_escalating, EscalationConfig, IPerps, RateLimiter,
+    RetryConfig,
+};
 use rust_decimal::Decimal;
 use serde_json::Value;
 use std::str::FromStr;
@@ -230,11 +233,11 @@ impl IPerps for TradexyzClient {
     }
 
     fn normalize_symbol(&self, exchange_symbol: &str) -> String {
-        // Strip "xyz:" prefix and resolve alias
+        // Strip "xyz:" prefix and resolve alias. Global canonical form is uppercase.
         let symbol = exchange_symbol
             .strip_prefix("xyz:")
             .unwrap_or(exchange_symbol);
-        crate::symbol_aliases::unresolve_alias("tradexyz", symbol).to_string()
+        crate::symbol_aliases::unresolve_alias("tradexyz", symbol).to_uppercase()
     }
 
     async fn get_markets(&self) -> Result<Vec<Market>> {
@@ -394,87 +397,28 @@ impl IPerps for TradexyzClient {
 
     async fn get_orderbook(&self, symbol: &str, _depth: u32) -> Result<MultiResolutionOrderbook> {
         let symbol = self.parse_symbol(symbol);
-        // Fetch all 3 resolutions in parallel
-        let (fine_result, medium_result, coarse_result) = match symbol.as_str() {
-            "xyz:BTC" => tokio::join!(
-                self.fetch_orderbook_at_resolution(&symbol, 0),
-                self.fetch_orderbook_at_resolution(&symbol, 5),
-                self.fetch_orderbook_at_resolution(&symbol, 4),
-            ),
-            _ => tokio::join!(
-                self.fetch_orderbook_at_resolution(&symbol, 5),
-                self.fetch_orderbook_at_resolution(&symbol, 4),
-                self.fetch_orderbook_at_resolution(&symbol, 2),
-            ),
+        // Same floor as every other exchange (100bps). Tradexyz is Hyperliquid's RWA venue
+        // (equities/commodities) — thinner than HL's crypto majors, so use Pacifica-like
+        // exit thresholds rather than Hyperliquid's tight ones.
+        const CONFIG: EscalationConfig = EscalationConfig {
+            min_bps: Decimal::from_parts(100, 0, 0, false, 0),
+            exit_bps: Decimal::from_parts(300, 0, 0, false, 0),
+            max_trade_notional: Decimal::from_parts(1_000_000, 0, 0, false, 0),
+        };
+        let resolutions: &[u32] = if symbol == "xyz:BTC" {
+            &[0, 5, 4]
+        } else {
+            &[5, 4, 2]
         };
 
-        // Log results
-        match &fine_result {
-            Ok(book) => {
-                let best_bid = book.bids.first().map(|l| (l.price, l.quantity));
-                let best_ask = book.asks.first().map(|l| (l.price, l.quantity));
-                tracing::debug!(
-                    "✓ Fine orderbook fetched for {}: {} bids, {} asks | Best bid: {} @ {} | Best ask: {} @ {}",
-                    symbol,
-                    book.bids.len(),
-                    book.asks.len(),
-                    best_bid.map(|(p, _)| p.to_string()).unwrap_or_else(|| "N/A".to_string()),
-                    best_bid.map(|(_, q)| q.to_string()).unwrap_or_else(|| "N/A".to_string()),
-                    best_ask.map(|(p, _)| p.to_string()).unwrap_or_else(|| "N/A".to_string()),
-                    best_ask.map(|(_, q)| q.to_string()).unwrap_or_else(|| "N/A".to_string()),
-                );
-            }
-            Err(e) => tracing::warn!("✗ Fine orderbook fetch failed for {}: {}", symbol, e),
-        }
-
-        match &medium_result {
-            Ok(book) => {
-                let best_bid = book.bids.first().map(|l| (l.price, l.quantity));
-                let best_ask = book.asks.first().map(|l| (l.price, l.quantity));
-                tracing::debug!(
-                    "✓ Medium orderbook fetched for {}: {} bids, {} asks | Best bid: {} @ {} | Best ask: {} @ {}",
-                    symbol,
-                    book.bids.len(),
-                    book.asks.len(),
-                    best_bid.map(|(p, _)| p.to_string()).unwrap_or_else(|| "N/A".to_string()),
-                    best_bid.map(|(_, q)| q.to_string()).unwrap_or_else(|| "N/A".to_string()),
-                    best_ask.map(|(p, _)| p.to_string()).unwrap_or_else(|| "N/A".to_string()),
-                    best_ask.map(|(_, q)| q.to_string()).unwrap_or_else(|| "N/A".to_string()),
-                );
-            }
-            Err(e) => tracing::warn!("✗ Medium orderbook fetch failed for {}: {}", symbol, e),
-        }
-
-        match &coarse_result {
-            Ok(book) => {
-                let best_bid = book.bids.first().map(|l| (l.price, l.quantity));
-                let best_ask = book.asks.first().map(|l| (l.price, l.quantity));
-                tracing::debug!(
-                    "✓ Coarse orderbook fetched for {}: {} bids, {} asks | Best bid: {} @ {} | Best ask: {} @ {}",
-                    symbol,
-                    book.bids.len(),
-                    book.asks.len(),
-                    best_bid.map(|(p, _)| p.to_string()).unwrap_or_else(|| "N/A".to_string()),
-                    best_bid.map(|(_, q)| q.to_string()).unwrap_or_else(|| "N/A".to_string()),
-                    best_ask.map(|(p, _)| p.to_string()).unwrap_or_else(|| "N/A".to_string()),
-                    best_ask.map(|(_, q)| q.to_string()).unwrap_or_else(|| "N/A".to_string()),
-                );
-            }
-            Err(e) => tracing::warn!("✗ Coarse orderbook fetch failed for {}: {}", symbol, e),
-        }
-
-        // Collect successful orderbooks in order: fine → medium → coarse
-        let mut orderbooks = Vec::new();
-
-        if let Ok(fine_book) = fine_result {
-            orderbooks.push(fine_book);
-        }
-        if let Ok(medium_book) = medium_result {
-            orderbooks.push(medium_book);
-        }
-        if let Ok(coarse_book) = coarse_result {
-            orderbooks.push(coarse_book);
-        }
+        let orderbooks = fetch_orderbooks_escalating(
+            resolutions,
+            &CONFIG,
+            "Tradexyz",
+            &symbol,
+            |n_sig_figs| self.fetch_orderbook_at_resolution(&symbol, n_sig_figs),
+        )
+        .await;
 
         if orderbooks.is_empty() {
             return Err(anyhow!("All orderbook resolutions failed for {}", symbol));

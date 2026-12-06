@@ -126,6 +126,24 @@ pub struct FundingRate {
     pub rate: f64,
 }
 
+// GET /fundings (see https://docs.lighter.xyz/api/funding/fundings). Unlike
+// /funding-rates above, `rate` here is a plain percentage (e.g. "0.0012" means
+// 0.0012%), not a fraction.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct FundingsResponse {
+    pub resolution: String,
+    pub fundings: Vec<FundingHistoryEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct FundingHistoryEntry {
+    /// Unix seconds (the request's start/end timestamps are milliseconds).
+    pub timestamp: i64,
+    pub value: String,
+    pub rate: String,
+    pub direction: String,
+}
+
 // Lighter renamed /candlesticks -> /candles and shortened the response field
 // names (see https://apidocs.lighter.xyz/reference/candles); the old
 // "resolution"/"candlesticks"/"timestamp"/... names 403 at the CDN now.

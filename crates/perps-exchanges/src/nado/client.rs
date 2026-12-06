@@ -197,24 +197,26 @@ impl IPerps for NadoClient {
     }
 
     fn normalize_symbol(&self, exchange_symbol: &str) -> String {
-        // "BTC-PERP_USDT0" -> "BTC" -> unresolve alias
-        let upper = exchange_symbol.to_uppercase();
-        let base = upper.split("-PERP").next().unwrap_or(&upper);
-        crate::symbol_aliases::unresolve_alias("nado", base).to_string()
+        // "BTC-PERP_USDT0" -> "BTC" -> unresolve alias. Global canonical form is
+        // uppercase (e.g. "KPEPE"), so uppercase after unresolving.
+        let idx = exchange_symbol.to_uppercase().find("-PERP");
+        let base = idx.map(|i| &exchange_symbol[..i]).unwrap_or(exchange_symbol);
+        crate::symbol_aliases::unresolve_alias("nado", base).to_uppercase()
     }
 
     fn parse_symbol(&self, symbol: &str) -> String {
+        // Strip any known suffix case-insensitively to find the bare base, then
+        // resolve the alias off the uppercased form. The alias value keeps its
+        // TOML case (e.g. "kPEPE"), which Nado's wire format needs verbatim for its
+        // case-sensitive "1000x"-style tickers; an unaliased base falls back to its
+        // already-uppercase form, matching the global canonical spelling.
         let upper = symbol.to_uppercase();
-        if upper.ends_with("-PERP_USDT0") {
-            return upper;
-        }
-
-        let base = ["-USDT0", "USDT0", "-USDT", "USDT", "-USD", "USD"]
+        let base_upper = ["-PERP_USDT0", "-USDT0", "USDT0", "-USDT", "USDT", "-USD", "USD"]
             .into_iter()
             .find_map(|suffix| upper.strip_suffix(suffix))
             .unwrap_or(&upper);
-        let base = crate::symbol_aliases::resolve_alias("nado", base);
-        format!("{}-PERP_USDT0", base.to_uppercase())
+        let base = crate::symbol_aliases::resolve_alias("nado", base_upper);
+        format!("{}-PERP_USDT0", base)
     }
 
     async fn get_markets(&self) -> Result<Vec<Market>> {

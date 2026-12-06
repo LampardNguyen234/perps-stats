@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use chrono::{DateTime, TimeZone, Utc};
 use perps_core::{
     FundingRate as CoreFundingRate, Kline, Market as CoreMarket, Orderbook, OrderbookLevel, Ticker,
@@ -7,7 +7,7 @@ use rust_decimal::prelude::FromPrimitive;
 use rust_decimal::Decimal;
 use std::str::FromStr;
 
-use super::models::{Candlestick, FundingRate, Order, OrderBook, OrderBookDetail};
+use super::models::{Candlestick, FundingHistoryEntry, FundingRate, Order, OrderBook, OrderBookDetail};
 
 /// Convert Lighter OrderBook to core Market (basic, no leverage data)
 pub fn to_market(orderbook: &OrderBook) -> Result<CoreMarket> {
@@ -187,6 +187,31 @@ pub fn to_funding_rate(fr: &FundingRate) -> Result<CoreFundingRate> {
         funding_time: Utc::now(),
         next_funding_time: Utc::now() + chrono::Duration::hours(8), // Assume 8 hour funding
         funding_interval: 8, // Assume 8 hour funding interval
+        funding_rate_cap_floor: Decimal::from_str("0.75").unwrap_or(Decimal::ZERO),
+    })
+}
+
+/// Convert a `/fundings` history entry to a core FundingRate. The resolution
+/// used to fetch the entry (1h) doubles as its funding_interval: each entry is
+/// one settlement, not an 8h-bucketed rate like the live `/funding-rates` feed.
+pub fn to_funding_rate_history(symbol: &str, entry: &FundingHistoryEntry) -> Result<CoreFundingRate> {
+    let funding_time = Utc
+        .timestamp_opt(entry.timestamp, 0)
+        .single()
+        .ok_or_else(|| anyhow!("Invalid funding timestamp {}", entry.timestamp))?;
+    let rate_pct: f64 = entry
+        .rate
+        .parse()
+        .map_err(|_| anyhow!("Invalid funding rate value '{}'", entry.rate))?;
+    let funding_rate = Decimal::from_f64(rate_pct / 100.0).unwrap_or(Decimal::ZERO);
+
+    Ok(CoreFundingRate {
+        symbol: symbol.to_string(),
+        funding_rate,
+        predicted_rate: funding_rate,
+        funding_time,
+        next_funding_time: funding_time + chrono::Duration::hours(1),
+        funding_interval: 1,
         funding_rate_cap_floor: Decimal::from_str("0.75").unwrap_or(Decimal::ZERO),
     })
 }

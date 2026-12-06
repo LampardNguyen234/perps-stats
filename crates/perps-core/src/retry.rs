@@ -98,8 +98,13 @@ where
                     error_string.contains("429") || error_string.contains("Too Many Requests");
 
                 if is_429 && attempt < config.max_retries {
-                    // Calculate exponential backoff: base_delay * 2^attempt
-                    let delay_ms = config.base_delay_ms * (1 << attempt);
+                    // Exponential backoff, capped so one stuck request can't stall
+                    // a whole batch cycle (uncapped 2^attempt reached ~256s at attempt 8).
+                    const MAX_DELAY_MS: u64 = 30_000;
+                    let delay_ms = config
+                        .base_delay_ms
+                        .saturating_mul(1 << attempt)
+                        .min(MAX_DELAY_MS);
                     tracing::warn!(
                         "Request failed with 429 error (attempt {}/{}), retrying in {}ms: {}",
                         attempt + 1,
