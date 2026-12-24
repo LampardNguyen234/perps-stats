@@ -73,7 +73,7 @@ pub async fn execute(args: MarketsArgs) -> Result<()> {
     }
 }
 
-fn step_from_scale(scale: i32) -> Decimal {
+pub(crate) fn step_from_scale(scale: i32) -> Decimal {
     if scale >= 0 {
         Decimal::new(1, scale as u32)
     } else {

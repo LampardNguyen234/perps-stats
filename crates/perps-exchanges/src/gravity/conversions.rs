@@ -182,6 +182,15 @@ pub fn gravity_market_to_market(gravity: GravityInstrument, symbol: String) -> R
     // For Perpetuals, min_order_value is typically min notional value
     let min_order_value = min_order_qty * Decimal::from(100); // Assume ~100 as min notional
 
+    // Top-tier initial leverage by asset class (GRVT margin tier tables):
+    // crypto 50x, commodities 25x, equities 10x. Unknown class defaults to the
+    // most conservative (equities) tier.
+    let max_leverage = match gravity.asset_class.as_deref() {
+        Some("CRYPTO") => Decimal::new(50, 0),
+        Some("COMMODITY") => Decimal::new(25, 0),
+        _ => Decimal::new(10, 0),
+    };
+
     Ok(Market {
         symbol,
         contract: "PERPETUAL".to_string(),
@@ -191,7 +200,7 @@ pub fn gravity_market_to_market(gravity: GravityInstrument, symbol: String) -> R
         min_order_qty,
         max_order_qty,
         min_order_value,
-        max_leverage: Decimal::new(1000, 0), // Conservative default; Gravity may vary
+        max_leverage,
     })
 }
 

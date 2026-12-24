@@ -100,6 +100,12 @@ pub struct ReportArgs {
     /// range) or an explicit shorthand: 1m, 5m, 15m, 1h, 4h, 1d, 1w.
     #[arg(long, default_value = "auto")]
     pub bucket: String,
+
+    /// Include a Market Configuration section (contract, step price/size,
+    /// min/max qty, max leverage) for every symbol x exchange. Fetched live
+    /// from each exchange's API, independent of the DB. Off by default.
+    #[arg(long, default_value_t = false)]
+    pub with_config: bool,
 }
 
 // ─── Row types ────────────────────────────────────────────────────────────────
@@ -112,6 +118,49 @@ struct SummaryRow {
     mean_volume: Option<f64>,
     median_oi: Option<f64>,
     mean_oi: Option<f64>,
+}
+
+/// Per-table row count/first/last ts for one symbol x exchange, from a single
+/// DB table (see `fetch_coverage_for_table`). Merged across tickers,
+/// liquidity_depth, orderbooks and slippage into `CoverageSummary`.
+#[derive(Debug, sqlx::FromRow)]
+struct CoverageRow {
+    symbol: String,
+    exchange: String,
+    count: i64,
+    first_ts: Option<DateTime<Utc>>,
+    last_ts: Option<DateTime<Utc>>,
+}
+
+/// Data-point counts for one symbol x exchange across all four section source
+/// tables, plus the earliest/latest timestamp seen in any of them. Always
+/// computed (cheap — COUNT(DISTINCT ts), no percentile/stddev) and rendered
+/// as the report's first section, so a run with missing/sparse data is
+/// visible before reading any aggregate numbers below.
+struct CoverageSummary {
+    symbol: String,
+    exchange: String,
+    tickers: i64,
+    liquidity: i64,
+    spread: i64,
+    slippage: i64,
+    first_ts: Option<DateTime<Utc>>,
+    last_ts: Option<DateTime<Utc>>,
+}
+
+/// Market configuration for one symbol x exchange, fetched live from the
+/// exchange API (--with-config). Independent of the DB — same source as the
+/// `markets` command.
+#[derive(Debug, Clone)]
+struct MarketConfigRow {
+    exchange: String,
+    symbol: String,
+    contract: String,
+    step_price: String,
+    step_size: String,
+    min_order_qty: String,
+    max_order_qty: String,
+    max_leverage: String,
 }
 
 #[derive(Debug, sqlx::FromRow, Clone)]
@@ -474,6 +523,46 @@ pub async fn execute(args: ReportArgs) -> Result<()> {
         "Report fan-out computed"
     );
 
+    let coverage_tickers = merge_chunks(
+        "coverage_tickers",
+        symbol_chunks.len(),
+        symbol_chunks
+            .iter()
+            .map(|chunk| fetch_coverage_for_table(&pool, "tickers", chunk, &exchange_ids, from, to)),
+    )
+    .await?;
+    let coverage_liquidity = merge_chunks(
+        "coverage_liquidity",
+        symbol_chunks.len(),
+        symbol_chunks.iter().map(|chunk| {
+            fetch_coverage_for_table(&pool, "liquidity_depth", chunk, &exchange_ids, from, to)
+        }),
+    )
+    .await?;
+    let coverage_spread = merge_chunks(
+        "coverage_spread",
+        symbol_chunks.len(),
+        symbol_chunks
+            .iter()
+            .map(|chunk| fetch_coverage_for_table(&pool, "orderbooks", chunk, &exchange_ids, from, to)),
+    )
+    .await?;
+    let coverage_slippage = merge_chunks(
+        "coverage_slippage",
+        symbol_chunks.len(),
+        symbol_chunks
+            .iter()
+            .map(|chunk| fetch_coverage_for_table(&pool, "slippage", chunk, &exchange_ids, from, to)),
+    )
+    .await?;
+    let mut coverage_summary = merge_coverage(
+        coverage_tickers,
+        coverage_liquidity,
+        coverage_spread,
+        coverage_slippage,
+    );
+    coverage_summary.sort_by(|a, b| a.symbol.cmp(&b.symbol).then(a.exchange.cmp(&b.exchange)));
+
     let summary_rows = merge_chunks(
         "summary",
         symbol_chunks.len(),
@@ -632,11 +721,26 @@ pub async fn execute(args: ReportArgs) -> Result<()> {
         "Binance volatility overview fetched"
     );
 
+    let market_configs = if args.with_config {
+        let cfg_start = Instant::now();
+        let rows = fetch_market_configs(&exchanges, &symbols).await;
+        tracing::info!(
+            elapsed_ms = cfg_start.elapsed().as_millis() as u64,
+            rows = rows.len(),
+            "Market configuration section fetched"
+        );
+        Some(rows)
+    } else {
+        None
+    };
+
     let report = ReportData {
         from,
         to,
         symbols: symbols.clone(),
         exchanges: exchanges.clone(),
+        market_configs,
+        coverage_summary,
         summary_rows,
         liquidity_rows,
         spread_rows,
@@ -693,6 +797,8 @@ struct ReportData {
     to: DateTime<Utc>,
     symbols: Vec<String>,
     exchanges: Vec<String>,
+    market_configs: Option<Vec<MarketConfigRow>>,
+    coverage_summary: Vec<CoverageSummary>,
     summary_rows: Vec<SummaryRow>,
     liquidity_rows: Vec<(&'static str, Vec<LiquidityRow>)>,
     spread_rows: Vec<SpreadRow>,
@@ -923,6 +1029,116 @@ where
 }
 
 // ─── Fetchers ───────────────────────────────────────────────────────────────
+
+/// Counts distinct timestamps (not raw rows — `liquidity_depth` is one row per
+/// ts already, but `slippage` has one row per (ts, trade_amount), which would
+/// inflate a plain COUNT(*) 5x) per symbol x exchange in `table`, plus the
+/// earliest/latest ts seen. `table` is always one of a small hardcoded set
+/// (see call sites) — never user input — so interpolating it is safe.
+async fn fetch_coverage_for_table(
+    pool: &PgPool,
+    table: &str,
+    symbols: &[String],
+    exchange_ids: &[i32],
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Result<Vec<CoverageRow>> {
+    let symbol_ph = in_placeholders(3, symbols.len());
+    let exchange_ph = in_placeholders(3 + symbols.len(), exchange_ids.len());
+
+    let query = format!(
+        r#"
+        SELECT
+            x.symbol AS symbol,
+            e.name AS exchange,
+            COUNT(DISTINCT x.ts)::BIGINT AS count,
+            MIN(x.ts) AS first_ts,
+            MAX(x.ts) AS last_ts
+        FROM {table} x
+        JOIN exchanges e ON x.exchange_id = e.id
+        WHERE x.ts >= $1 AND x.ts < $2
+            AND x.symbol IN ({symbol_ph})
+            AND x.exchange_id IN ({exchange_ph})
+        GROUP BY x.symbol, e.id, e.name
+        ORDER BY x.symbol, e.name
+        "#,
+        table = table,
+        symbol_ph = symbol_ph.join(", "),
+        exchange_ph = exchange_ph.join(", "),
+    );
+
+    let mut qb = sqlx::query_as::<_, CoverageRow>(&query).bind(from).bind(to);
+    for s in symbols {
+        qb = qb.bind(s);
+    }
+    for id in exchange_ids {
+        qb = qb.bind(id);
+    }
+    qb.fetch_all(pool)
+        .await
+        .with_context(|| format!("Failed to fetch coverage stats for {}", table))
+}
+
+/// Merges per-table `CoverageRow`s (tickers/liquidity_depth/orderbooks/slippage)
+/// into one `CoverageSummary` per symbol x exchange seen in any of them.
+fn merge_coverage(
+    tickers: Vec<CoverageRow>,
+    liquidity: Vec<CoverageRow>,
+    spread: Vec<CoverageRow>,
+    slippage: Vec<CoverageRow>,
+) -> Vec<CoverageSummary> {
+    let mut by_key: BTreeMap<(String, String), CoverageSummary> = BTreeMap::new();
+
+    fn get_or_insert<'a>(
+        map: &'a mut BTreeMap<(String, String), CoverageSummary>,
+        symbol: &str,
+        exchange: &str,
+    ) -> &'a mut CoverageSummary {
+        map.entry((symbol.to_string(), exchange.to_string()))
+            .or_insert_with(|| CoverageSummary {
+                symbol: symbol.to_string(),
+                exchange: exchange.to_string(),
+                tickers: 0,
+                liquidity: 0,
+                spread: 0,
+                slippage: 0,
+                first_ts: None,
+                last_ts: None,
+            })
+    }
+
+    fn merge_bounds(summary: &mut CoverageSummary, first: Option<DateTime<Utc>>, last: Option<DateTime<Utc>>) {
+        if let Some(t) = first {
+            summary.first_ts = Some(summary.first_ts.map_or(t, |cur| cur.min(t)));
+        }
+        if let Some(t) = last {
+            summary.last_ts = Some(summary.last_ts.map_or(t, |cur| cur.max(t)));
+        }
+    }
+
+    for r in tickers {
+        let s = get_or_insert(&mut by_key, &r.symbol, &r.exchange);
+        s.tickers = r.count;
+        merge_bounds(s, r.first_ts, r.last_ts);
+    }
+    for r in liquidity {
+        let s = get_or_insert(&mut by_key, &r.symbol, &r.exchange);
+        s.liquidity = r.count;
+        merge_bounds(s, r.first_ts, r.last_ts);
+    }
+    for r in spread {
+        let s = get_or_insert(&mut by_key, &r.symbol, &r.exchange);
+        s.spread = r.count;
+        merge_bounds(s, r.first_ts, r.last_ts);
+    }
+    for r in slippage {
+        let s = get_or_insert(&mut by_key, &r.symbol, &r.exchange);
+        s.slippage = r.count;
+        merge_bounds(s, r.first_ts, r.last_ts);
+    }
+
+    by_key.into_values().collect()
+}
 
 async fn fetch_summary(
     pool: &PgPool,
@@ -1657,6 +1873,65 @@ async fn render_charts(
     charts
 }
 
+/// Max exchange client fetches run concurrently for --with-config.
+const MAX_CONCURRENT_CONFIG_REQUESTS: usize = 8;
+
+/// Fetches market configuration (contract, step price/size, min/max qty, max
+/// leverage) for every exchange x symbol in the report, straight from each
+/// exchange's API. Independent of the DB. Best-effort per exchange: a
+/// failed exchange is logged and skipped rather than failing the report.
+async fn fetch_market_configs(
+    exchanges: &[String],
+    symbols: &[String],
+) -> Vec<MarketConfigRow> {
+    let sym_filter: std::collections::HashSet<String> =
+        symbols.iter().map(|s| s.to_uppercase()).collect();
+
+    let fetched = stream::iter(exchanges.iter().map(|exchange| {
+        let exchange = exchange.clone();
+        let sym_filter = sym_filter.clone();
+        async move {
+            let client = match factory::get_exchange(&exchange).await {
+                Ok(c) => c,
+                Err(error) => {
+                    tracing::warn!(exchange, %error, "Failed to initialize exchange client for market config");
+                    return Vec::new();
+                }
+            };
+            let markets = match client.get_markets().await {
+                Ok(m) => m,
+                Err(error) => {
+                    tracing::warn!(exchange, %error, "Failed to fetch markets for market config");
+                    return Vec::new();
+                }
+            };
+            markets
+                .into_iter()
+                .filter(|m| sym_filter.contains(&m.symbol.to_uppercase()))
+                .map(|m| MarketConfigRow {
+                    exchange: exchange.clone(),
+                    symbol: m.symbol,
+                    contract: m.contract,
+                    step_price: crate::commands::markets::step_from_scale(m.price_scale)
+                        .to_string(),
+                    step_size: crate::commands::markets::step_from_scale(m.quantity_scale)
+                        .to_string(),
+                    min_order_qty: m.min_order_qty.to_string(),
+                    max_order_qty: m.max_order_qty.to_string(),
+                    max_leverage: m.max_leverage.to_string(),
+                })
+                .collect::<Vec<_>>()
+        }
+    }))
+    .buffer_unordered(MAX_CONCURRENT_CONFIG_REQUESTS)
+    .collect::<Vec<Vec<MarketConfigRow>>>()
+    .await;
+
+    let mut rows: Vec<MarketConfigRow> = fetched.into_iter().flatten().collect();
+    rows.sort_by(|a, b| a.symbol.cmp(&b.symbol).then(a.exchange.cmp(&b.exchange)));
+    rows
+}
+
 /// Fetches Binance klines once per symbol and derives three views: annualized
 /// volatility, the distribution of per-candle (high-low)/low swings, and the
 /// single most-swinging candle. Independent of the DB — this data doesn't
@@ -2071,6 +2346,55 @@ fn render_table(report: &ReportData) -> String {
         coverage_t.add_row(row);
     }
 
+    let _ = writeln!(out, "\n# Data Coverage\n");
+    let mut cov_t = MdTable::new(&[
+        "Symbol", "Exchange", "Tickers", "Liquidity", "Spread", "Slippage", "First Ts", "Last Ts",
+    ]);
+    for c in &report.coverage_summary {
+        cov_t.add_row(vec![
+            c.symbol.clone(),
+            c.exchange.clone(),
+            c.tickers.to_string(),
+            c.liquidity.to_string(),
+            c.spread.to_string(),
+            c.slippage.to_string(),
+            c.first_ts
+                .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
+                .unwrap_or_else(|| "-".to_string()),
+            c.last_ts
+                .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
+                .unwrap_or_else(|| "-".to_string()),
+        ]);
+    }
+    write_table(&mut out, &cov_t);
+
+    if let Some(configs) = &report.market_configs {
+        let _ = writeln!(out, "\n# Market Configuration\n");
+        let mut t = MdTable::new(&[
+            "Exchange",
+            "Symbol",
+            "Contract",
+            "StepPrice",
+            "StepSize",
+            "MinQty",
+            "MaxQty",
+            "MaxLeverage",
+        ]);
+        for c in configs {
+            t.add_row(vec![
+                c.exchange.clone(),
+                c.symbol.clone(),
+                c.contract.clone(),
+                c.step_price.clone(),
+                c.step_size.clone(),
+                c.min_order_qty.clone(),
+                c.max_order_qty.clone(),
+                c.max_leverage.clone(),
+            ]);
+        }
+        write_table(&mut out, &t);
+    }
+
     let _ = writeln!(out, "\n# Summary\n");
     let _ = writeln!(out, "## Coverage");
     write_table(&mut out, &coverage_t);
@@ -2432,6 +2756,37 @@ fn render_json(report: &ReportData) -> Result<String> {
         "report": per_symbol,
     });
 
+    out["data_coverage"] = json!(report
+        .coverage_summary
+        .iter()
+        .map(|c| json!({
+            "symbol": c.symbol,
+            "exchange": c.exchange,
+            "tickers": c.tickers,
+            "liquidity": c.liquidity,
+            "spread": c.spread,
+            "slippage": c.slippage,
+            "first_ts": c.first_ts.map(|t| t.to_rfc3339()),
+            "last_ts": c.last_ts.map(|t| t.to_rfc3339()),
+        }))
+        .collect::<Vec<_>>());
+
+    if let Some(configs) = &report.market_configs {
+        out["market_config"] = json!(configs
+            .iter()
+            .map(|c| json!({
+                "exchange": c.exchange,
+                "symbol": c.symbol,
+                "contract": c.contract,
+                "step_price": c.step_price,
+                "step_size": c.step_size,
+                "min_order_qty": c.min_order_qty,
+                "max_order_qty": c.max_order_qty,
+                "max_leverage": c.max_leverage,
+            }))
+            .collect::<Vec<_>>());
+    }
+
     // Raw bucketed rows (--time-series only) — data, not image links; the
     // markdown format embeds PNGs instead (see render_table).
     if let Some(ts) = &report.time_series {
@@ -2461,6 +2816,42 @@ fn render_json(report: &ReportData) -> Result<String> {
 
 fn render_csv(report: &ReportData) -> String {
     let mut out = String::new();
+
+    out.push_str("# Data Coverage\n");
+    out.push_str("symbol,exchange,tickers,liquidity,spread,slippage,first_ts,last_ts\n");
+    for c in &report.coverage_summary {
+        out.push_str(&format!(
+            "{},{},{},{},{},{},{},{}\n",
+            c.symbol,
+            c.exchange,
+            c.tickers,
+            c.liquidity,
+            c.spread,
+            c.slippage,
+            c.first_ts.map(|t| t.to_rfc3339()).unwrap_or_default(),
+            c.last_ts.map(|t| t.to_rfc3339()).unwrap_or_default(),
+        ));
+    }
+    out.push('\n');
+
+    if let Some(configs) = &report.market_configs {
+        out.push_str("# Market Configuration\n");
+        out.push_str("exchange,symbol,contract,step_price,step_size,min_order_qty,max_order_qty,max_leverage\n");
+        for c in configs {
+            out.push_str(&format!(
+                "{},{},{},{},{},{},{},{}\n",
+                c.exchange,
+                c.symbol,
+                c.contract,
+                c.step_price,
+                c.step_size,
+                c.min_order_qty,
+                c.max_order_qty,
+                c.max_leverage,
+            ));
+        }
+        out.push('\n');
+    }
 
     out.push_str("# Summary\n");
     out.push_str("symbol,exchange,median_volume,mean_volume,median_oi,mean_oi,vol_oi_ratio\n");

@@ -623,6 +623,7 @@ mod tests {
             funding_interval_hours: None,
             adjusted_funding_rate_cap: None,
             adjusted_funding_rate_floor: None,
+            asset_class: Some("CRYPTO".to_string()),
         };
 
         let result =

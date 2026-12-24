@@ -31,6 +31,8 @@ pub struct GravityInstrument {
     pub adjusted_funding_rate_cap: Option<String>,
     #[serde(default)]
     pub adjusted_funding_rate_floor: Option<String>,
+    #[serde(default)]
+    pub asset_class: Option<String>, // "CRYPTO" | "COMMODITY" | "EQUITY"
 }
 
 /// Gravity ticker response from `/full/v1/ticker`
