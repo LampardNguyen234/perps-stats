@@ -259,6 +259,15 @@ impl O1Client {
             }
         }
 
+        // Held across the refresh so concurrent callers wait for it instead of each
+        // repeating its requests.
+        let mut guard = self.markets.write().await;
+        if let Some(ref data) = *guard {
+            if data.fetched_at.elapsed() < MARKETS_CACHE_TTL {
+                return Ok(());
+            }
+        }
+
         tracing::debug!("Fetching 01 markets info");
         let info: NordMarketsInfo = self.get_request("/info").await?;
 
@@ -266,10 +275,27 @@ impl O1Client {
         // "rfq" markets 404 on it. Since orderbook/liquidity data is core to this
         // project, RFQ-mode markets are filtered out entirely rather than exposed
         // as tickers with no book.
-        let clob_markets: Vec<NordMarketInfo> = info
-            .markets
+        let clob_markets = info.markets.into_iter().filter(|m| m.clob != "none");
+
+        // Frozen markets stay listed in `/info` with an empty book; only their stats say so.
+        // If stats can't be fetched, keep the market: a failed request doesn't mean frozen.
+        let clob_markets: Vec<NordMarketInfo> =
+            futures::future::join_all(clob_markets.map(|m| async move {
+                match self.fetch_market_stats_cached(m.market_id).await {
+                    Ok(stats) if stats.frozen == Some(true) => {
+                        tracing::debug!("01: skipping frozen market {}", m.symbol);
+                        None
+                    }
+                    Ok(_) => Some(m),
+                    Err(e) => {
+                        tracing::warn!("01: could not check if {} is frozen: {}", m.symbol, e);
+                        Some(m)
+                    }
+                }
+            }))
+            .await
             .into_iter()
-            .filter(|m| m.clob != "none")
+            .flatten()
             .collect();
 
         let mut entries = HashMap::new();
@@ -288,7 +314,6 @@ impl O1Client {
 
         self.symbols_cache.initialize(symbol_set);
 
-        let mut guard = self.markets.write().await;
         *guard = Some(MarketsData {
             entries,
             raw_markets: clob_markets,

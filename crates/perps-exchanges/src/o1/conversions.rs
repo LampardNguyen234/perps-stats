@@ -102,7 +102,7 @@ pub fn nord_stats_and_orderbook_to_ticker(
 
     let price_change_24h = close - prev_close;
     let price_change_pct = if prev_close > Decimal::ZERO {
-        (price_change_24h / prev_close) * Decimal::from(100)
+        price_change_24h / prev_close
     } else {
         Decimal::ZERO
     };
@@ -228,7 +228,7 @@ pub fn nord_stats_to_market_stats(stats: &NordMarketStats, symbol: String) -> Re
     let prev_close = opt_f64_to_decimal(stats.prev_close_24h);
     let price_change_24h = close - prev_close;
     let price_change_pct = if prev_close > Decimal::ZERO {
-        (price_change_24h / prev_close) * Decimal::from(100)
+        price_change_24h / prev_close
     } else {
         Decimal::ZERO
     };
@@ -395,6 +395,10 @@ mod tests {
         assert_eq!(ticker.low_price_24h, f64_to_decimal(99000.0));
         // price_change_24h = 100500 - 100000 = 500
         assert_eq!(ticker.price_change_24h, f64_to_decimal(500.0));
+        // Ratio, not a percentage: 500 / 100000 = 0.5%
+        assert_eq!(ticker.price_change_pct, f64_to_decimal(0.005));
+        let market_stats = nord_stats_to_market_stats(&stats, "BTC".to_string()).unwrap();
+        assert_eq!(market_stats.price_change_pct, f64_to_decimal(0.005));
     }
 
     #[test]

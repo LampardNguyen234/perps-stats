@@ -77,7 +77,7 @@ impl IPerps for ExchangeClient {
 
 > ⚠️ **Before implementing WebSocket:** Confirm with the user whether streaming support is needed.
 > WebSocket adds significant complexity (reconnect logic, message parsing, heartbeats).
-> Currently only Binance has WebSocket support (`BinanceWsClient`). Do NOT implement it
+> Many clients already have it (`bulk/ws_client.rs` is a compact reference). Do NOT implement it
 > speculatively — the REST path is fully sufficient for batch collection.
 
 If confirmed, implement `IPerpsStream`:
@@ -923,6 +923,49 @@ cargo run -- serve --port 8080 &
 curl http://127.0.0.1:8080/api/v1/exchanges | jq '.[] | select(.name == "<exchange_name>")'
 ```
 
+### 8.4 Cross-Exchange Sanity Check
+
+Tests and non-zero assertions don't catch values that look fine but are wrong: a percentage stored
+as a ratio, or an alias pointing at a different instrument. Compare the new exchange with the ones
+already collected.
+
+Run `start` with the new exchange, at least three existing ones and all its symbols for two or more
+cycles, then:
+
+```bash
+psql "$DATABASE_URL" -v exchange=<exchange_name> -f docs/exchange_sanity_check.sql
+```
+
+The query is read-only and compares rows from the same batch timestamp over the last hour. The
+`flags` column names every failed check:
+
+| Flag | Raised when | Usual cause |
+|---|---|---|
+| `mark` | over 30 bps from the peer median | Alias points at another instrument, wrong price scale |
+| `change` | over 0.5 percentage points from the peer median | `price_change_pct` stored as a percentage (§2.3) |
+| `high`, `low` | over 50 bps from the peer median | Not a 24h window, or approximated |
+| `volume/turnover` | `volume * mark / turnover` outside 0.95 to 1.05 | Swapped fields (pitfall #2) |
+| `open interest` | `OI * mark / OI notional` outside 0.98 to 1.02 | Contracts vs base quantity, two-sided OI |
+| `shrinks with spread` | Depth falls as the spread widens | Unsorted or crossed book (pitfall #8) |
+| `zero` | No depth within 10 bps | Thin market, or failed parsing |
+| `scale` | Depth 10x above or below the peer median | Quantity scale, or a genuinely thin or deep venue |
+
+Check these by hand, since the query doesn't cover them:
+
+- [ ] **Funding:** convert to an hourly rate (`funding_rate / funding_interval`) and compare BTC and
+      ETH with Hyperliquid (hourly) and Binance (check each symbol's interval, often 8h)
+- [ ] **Klines:** 1h closes keep a steady offset from another exchange over 24 candles, with no jumps
+- [ ] **24h volume:** close to the sum of the exchange's own last 24 1h candles (0.9 to 1.1)
+
+Every flag needs an explanation, but not every flag is a bug. Known legitimate gaps:
+
+- **Quote currency:** USDT venues differ from USD and USDC venues by the USDT price, often 10 bps
+- **Gold tokens:** `XAU` aliased to `PAXG` or `XAUT` follows the token, up to 80 bps from spot gold
+- **Oil:** venues may track different contract months
+- **Quiet markets:** 24h high and low differ when trades are rare
+
+If most symbols share the same flag, suspect the conversion code. If only one does, suspect its alias.
+
 ---
 
 ## Checklist for New Exchange Integration
@@ -966,7 +1009,7 @@ curl http://127.0.0.1:8080/api/v1/exchanges | jq '.[] | select(.name == "<exchan
 - [ ] `funding_rate` is decimal ratio (e.g., 0.0001 for 0.01%), not basis points or percentage
 - [ ] Timestamps converted correctly (check: seconds vs milliseconds vs nanoseconds)
 - [ ] Kline `volume` = base quantity; kline `turnover` = USD notional
-- [ ] Sanity-checked live values against known sources (e.g., CoinGlass, exchange UI)
+- [ ] Cross-exchange sanity check run and every flag explained (see §8.4)
 - [ ] All derived Decimal divisions use `.round_dp(6)` for volumes and `.round_dp(2)` for USD notional
 
 ### Orderbook Verification

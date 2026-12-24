@@ -1,0 +1,2139 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "links": [],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "panels": [],
+      "title": "Execution and Slippage",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ffqjx58zv5qf4d"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Slippage (bps)",
+            "axisPlacement": "auto",
+            "fillOpacity": 80,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineWidth": 1,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "number"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": ""
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-green",
+                      "value": 0
+                    },
+                    {
+                      "color": "semi-dark-green",
+                      "value": 0.5
+                    },
+                    {
+                      "color": "green",
+                      "value": 1
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 5
+                    },
+                    {
+                      "color": "orange",
+                      "value": 10
+                    },
+                    {
+                      "color": "red",
+                      "value": 20
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 12,
+        "x": 0,
+        "y": 1
+      },
+      "id": 2,
+      "options": {
+        "barRadius": 0.25,
+        "barWidth": 0.95,
+        "fullHighlight": true,
+        "groupWidth": 0.7,
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "right",
+          "showLegend": false
+        },
+        "orientation": "auto",
+        "showValue": "never",
+        "stacking": "none",
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        },
+        "xTickLabelRotation": -45,
+        "xTickLabelSpacing": 0
+      },
+      "pluginVersion": "12.3.3",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ffqjx58zv5qf4d"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  e.name AS metric,\n  AVG(sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END as \"Avg\",\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END AS \"Median\",\n  PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END AS \"P95\",\n  PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END AS \"P99\"\nFROM slippage sl\nJOIN exchanges e ON e.id = sl.exchange_id\nWHERE\n  sl.ts BETWEEN $__timeFrom() AND $__timeTo()\n  AND sl.symbol = '$symbol'\n  AND e.name IN ($exchanges)\n  AND sl.buy_feasible AND sl.sell_feasible\n  AND sl.trade_amount = 1000\nGROUP BY e.name, e.taker_fee\nORDER BY \"Median\"",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "title": "$symbol Slippage Summary ($1k Orders, WithFees=$withFees)",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [],
+            "keepFields": true,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "transparent": true,
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ffqjx58zv5qf4d"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Slippage (bps)",
+            "axisPlacement": "auto",
+            "fillOpacity": 80,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineWidth": 1,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "number"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": ""
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-green",
+                      "value": 0
+                    },
+                    {
+                      "color": "semi-dark-green",
+                      "value": 0.5
+                    },
+                    {
+                      "color": "green",
+                      "value": 1
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 5
+                    },
+                    {
+                      "color": "orange",
+                      "value": 10
+                    },
+                    {
+                      "color": "red",
+                      "value": 20
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 12,
+        "x": 12,
+        "y": 1
+      },
+      "id": 3,
+      "options": {
+        "barRadius": 0.25,
+        "barWidth": 0.95,
+        "fullHighlight": true,
+        "groupWidth": 0.7,
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "right",
+          "showLegend": false
+        },
+        "orientation": "auto",
+        "showValue": "never",
+        "stacking": "none",
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        },
+        "xTickLabelRotation": -45,
+        "xTickLabelSpacing": 0
+      },
+      "pluginVersion": "12.3.3",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ffqjx58zv5qf4d"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  e.name AS metric,\n  AVG(sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END as \"Avg\",\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END AS \"Median\",\n  PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END AS \"P95\",\n  PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END AS \"P99\"\nFROM slippage sl\nJOIN exchanges e ON e.id = sl.exchange_id\nWHERE\n  sl.ts BETWEEN $__timeFrom() AND $__timeTo()\n  AND sl.symbol = '$symbol'\n  AND e.name IN ($exchanges)\n  AND sl.buy_feasible AND sl.sell_feasible\n  AND sl.trade_amount = 10000\nGROUP BY e.name, e.taker_fee\nORDER BY \"Median\"",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "title": "$symbol Slippage Summary ($10k Orders, WithFees=$withFees)",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [],
+            "keepFields": true,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "transparent": true,
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ffqjx58zv5qf4d"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Slippage (bps)",
+            "axisPlacement": "auto",
+            "fillOpacity": 80,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineWidth": 1,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "number"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": ""
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-green",
+                      "value": 0
+                    },
+                    {
+                      "color": "semi-dark-green",
+                      "value": 1
+                    },
+                    {
+                      "color": "green",
+                      "value": 5
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 10
+                    },
+                    {
+                      "color": "orange",
+                      "value": 20
+                    },
+                    {
+                      "color": "red",
+                      "value": 50
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 12,
+        "x": 0,
+        "y": 13
+      },
+      "id": 4,
+      "options": {
+        "barRadius": 0.25,
+        "barWidth": 0.95,
+        "fullHighlight": true,
+        "groupWidth": 0.7,
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "right",
+          "showLegend": false
+        },
+        "orientation": "auto",
+        "showValue": "never",
+        "stacking": "none",
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        },
+        "xTickLabelRotation": -45,
+        "xTickLabelSpacing": 0
+      },
+      "pluginVersion": "12.3.3",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ffqjx58zv5qf4d"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  e.name AS metric,\n  AVG(sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END as \"Avg\",\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END AS \"Median\",\n  PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END AS \"P95\",\n  PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END AS \"P99\"\nFROM slippage sl\nJOIN exchanges e ON e.id = sl.exchange_id\nWHERE\n  sl.ts BETWEEN $__timeFrom() AND $__timeTo()\n  AND sl.symbol = '$symbol'\n  AND e.name IN ($exchanges)\n  AND sl.buy_feasible AND sl.sell_feasible\n  AND sl.trade_amount = 50000\nGROUP BY e.name, e.taker_fee\nORDER BY \"Median\"",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "title": "$symbol Slippage Summary ($50k Orders, WithFees=$withFees)",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [],
+            "keepFields": true,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "transparent": true,
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ffqjx58zv5qf4d"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Slippage (bps)",
+            "axisPlacement": "auto",
+            "fillOpacity": 80,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineWidth": 1,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "number"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": ""
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-green",
+                      "value": 0
+                    },
+                    {
+                      "color": "semi-dark-green",
+                      "value": 1
+                    },
+                    {
+                      "color": "green",
+                      "value": 5
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 10
+                    },
+                    {
+                      "color": "orange",
+                      "value": 20
+                    },
+                    {
+                      "color": "red",
+                      "value": 50
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 12,
+        "x": 12,
+        "y": 13
+      },
+      "id": 5,
+      "options": {
+        "barRadius": 0.25,
+        "barWidth": 0.95,
+        "fullHighlight": true,
+        "groupWidth": 0.7,
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "right",
+          "showLegend": false
+        },
+        "orientation": "auto",
+        "showValue": "never",
+        "stacking": "none",
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        },
+        "xTickLabelRotation": -45,
+        "xTickLabelSpacing": 0
+      },
+      "pluginVersion": "12.3.3",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ffqjx58zv5qf4d"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  e.name AS metric,\n  AVG(sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END as \"Avg\",\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END AS \"Median\",\n  PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END AS \"P95\",\n  PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END AS \"P99\"\nFROM slippage sl\nJOIN exchanges e ON e.id = sl.exchange_id\nWHERE\n  sl.ts BETWEEN $__timeFrom() AND $__timeTo()\n  AND sl.symbol = '$symbol'\n  AND e.name IN ($exchanges)\n  AND sl.buy_feasible AND sl.sell_feasible\n  AND sl.trade_amount = 100000\nGROUP BY e.name, e.taker_fee\nORDER BY \"Median\"",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "title": "$symbol Slippage Summary ($100k Orders, WithFees=$withFees)",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [],
+            "keepFields": true,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "transparent": true,
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ffqjx58zv5qf4d"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Slippage (bps)",
+            "axisPlacement": "auto",
+            "fillOpacity": 80,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineWidth": 1,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "number"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": ""
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-green",
+                      "value": 0
+                    },
+                    {
+                      "color": "semi-dark-green",
+                      "value": 1
+                    },
+                    {
+                      "color": "green",
+                      "value": 10
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 20
+                    },
+                    {
+                      "color": "orange",
+                      "value": 50
+                    },
+                    {
+                      "color": "red",
+                      "value": 100
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 25
+      },
+      "id": 6,
+      "options": {
+        "barRadius": 0.25,
+        "barWidth": 0.95,
+        "fullHighlight": true,
+        "groupWidth": 0.7,
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "right",
+          "showLegend": false
+        },
+        "orientation": "auto",
+        "showValue": "never",
+        "stacking": "none",
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        },
+        "xTickLabelRotation": -45,
+        "xTickLabelSpacing": 0
+      },
+      "pluginVersion": "12.3.3",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ffqjx58zv5qf4d"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  e.name AS metric,\n  AVG(sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END as \"Avg\",\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END AS \"Median\",\n  PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END AS \"P95\",\n  PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY sl.buy_slippage_bps + sl.sell_slippage_bps)/2 + CASE WHEN $withFees='true' THEN e.taker_fee*10000 ELSE 0 END AS \"P99\"\nFROM slippage sl\nJOIN exchanges e ON e.id = sl.exchange_id\nWHERE\n  sl.ts BETWEEN $__timeFrom() AND $__timeTo()\n  AND sl.symbol = '$symbol'\n  AND e.name IN ($exchanges)\n  AND sl.buy_feasible AND sl.sell_feasible\n  AND sl.trade_amount = 500000\nGROUP BY e.name, e.taker_fee\nORDER BY \"Median\"",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "title": "$symbol Slippage Summary ($500k Orders, WithFees=$withFees)",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [],
+            "keepFields": true,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "transparent": true,
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ffqjx58zv5qf4d"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisGridShow": false,
+            "axisLabel": "Slippage (bps)",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineStyle": {
+              "fill": "solid"
+            },
+            "lineWidth": 1,
+            "pointSize": 2,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "always",
+            "showValues": false,
+            "spanNulls": 3600000,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 13,
+        "w": 12,
+        "x": 0,
+        "y": 37
+      },
+      "id": 7,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "median",
+            "p95",
+            "p99",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.3",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ffqjx58zv5qf4d"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH params AS (\n  SELECT\n    CASE\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '180 days' THEN 604800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '7 days' THEN 3600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '1 day' THEN 1800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '12 hours' THEN 900\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '6 hours' THEN 600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '3 hours' THEN 300\n      ELSE 60\n    END AS epoch\n)\n\nSELECT\n  to_timestamp(floor(extract(epoch FROM sl.ts) / p.epoch) * p.epoch) as time,\n  e.name AS metric,\n  CASE\n    WHEN $withFees = 'true' THEN PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.sell_slippage_bps) + e.taker_fee * 10000\n    ELSE PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.sell_slippage_bps)\n  END AS \"Slippage\"\nFROM slippage sl\nJOIN exchanges e ON e.id = sl.exchange_id\nCROSS JOIN params p\nWHERE\n  sl.ts BETWEEN $__timeFrom() AND $__timeTo()\n  AND sl.trade_amount = 1000\n  AND sl.sell_feasible\n  AND e.name IN ($exchanges)\n  AND sl.symbol = '$symbol'\nGROUP BY 1, e.name, e.taker_fee\nORDER BY 1",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "title": "Sell $symbol Slippage ($1k Order, WithFees=$withFees)",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "metric"
+            ],
+            "keepFields": true,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "transparent": true,
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ffqjx58zv5qf4d"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisGridShow": false,
+            "axisLabel": "Slippage (bps)",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineStyle": {
+              "fill": "solid"
+            },
+            "lineWidth": 1,
+            "pointSize": 2,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "always",
+            "showValues": false,
+            "spanNulls": 3600000,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 13,
+        "w": 12,
+        "x": 12,
+        "y": 37
+      },
+      "id": 8,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "median",
+            "p95",
+            "p99",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.3",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ffqjx58zv5qf4d"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH params AS (\n  SELECT\n    CASE\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '180 days' THEN 604800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '7 days' THEN 3600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '1 day' THEN 1800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '12 hours' THEN 900\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '6 hours' THEN 600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '3 hours' THEN 300\n      ELSE 60\n    END AS epoch\n)\n\nSELECT\n  to_timestamp(floor(extract(epoch FROM sl.ts) / p.epoch) * p.epoch) as time,\n  e.name AS metric,\n  CASE\n    WHEN $withFees = 'true' THEN PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.buy_slippage_bps) + e.taker_fee * 10000\n    ELSE PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.buy_slippage_bps)\n  END AS \"Slippage\"\nFROM slippage sl\nJOIN exchanges e ON e.id = sl.exchange_id\nCROSS JOIN params p\nWHERE\n  sl.ts BETWEEN $__timeFrom() AND $__timeTo()\n  AND sl.trade_amount = 1000\n  AND sl.buy_feasible\n  AND e.name IN ($exchanges)\n  AND sl.symbol = '$symbol'\nGROUP BY 1, e.name, e.taker_fee\nORDER BY 1",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "title": "Buy $symbol Slippage ($1k Order, WithFees=$withFees)",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "metric"
+            ],
+            "keepFields": true,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "transparent": true,
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ffqjx58zv5qf4d"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisGridShow": false,
+            "axisLabel": "Slippage (bps)",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineStyle": {
+              "fill": "solid"
+            },
+            "lineWidth": 1,
+            "pointSize": 2,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "always",
+            "showValues": false,
+            "spanNulls": 3600000,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 13,
+        "w": 12,
+        "x": 0,
+        "y": 50
+      },
+      "id": 9,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "median",
+            "p95",
+            "p99",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.3",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ffqjx58zv5qf4d"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH params AS (\n  SELECT\n    CASE\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '180 days' THEN 604800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '7 days' THEN 3600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '1 day' THEN 1800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '12 hours' THEN 900\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '6 hours' THEN 600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '3 hours' THEN 300\n      ELSE 60\n    END AS epoch\n)\n\nSELECT\n  to_timestamp(floor(extract(epoch FROM sl.ts) / p.epoch) * p.epoch) as time,\n  e.name AS metric,\n  CASE\n    WHEN $withFees = 'true' THEN PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.sell_slippage_bps) + e.taker_fee * 10000\n    ELSE PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.sell_slippage_bps)\n  END AS \"Slippage\"\nFROM slippage sl\nJOIN exchanges e ON e.id = sl.exchange_id\nCROSS JOIN params p\nWHERE\n  sl.ts BETWEEN $__timeFrom() AND $__timeTo()\n  AND sl.trade_amount = 10000\n  AND sl.sell_feasible\n  AND e.name IN ($exchanges)\n  AND sl.symbol = '$symbol'\nGROUP BY 1, e.name, e.taker_fee\nORDER BY 1",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "title": "Sell $symbol Slippage ($10k Order, WithFees=$withFees)",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "metric"
+            ],
+            "keepFields": true,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "transparent": true,
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ffqjx58zv5qf4d"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisGridShow": false,
+            "axisLabel": "Slippage (bps)",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineStyle": {
+              "fill": "solid"
+            },
+            "lineWidth": 1,
+            "pointSize": 2,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "always",
+            "showValues": false,
+            "spanNulls": 3600000,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 13,
+        "w": 12,
+        "x": 12,
+        "y": 50
+      },
+      "id": 10,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "median",
+            "p95",
+            "p99",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.3",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ffqjx58zv5qf4d"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH params AS (\n  SELECT\n    CASE\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '180 days' THEN 604800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '7 days' THEN 3600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '1 day' THEN 1800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '12 hours' THEN 900\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '6 hours' THEN 600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '3 hours' THEN 300\n      ELSE 60\n    END AS epoch\n)\n\nSELECT\n  to_timestamp(floor(extract(epoch FROM sl.ts) / p.epoch) * p.epoch) as time,\n  e.name AS metric,\n  CASE\n    WHEN $withFees = 'true' THEN PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.buy_slippage_bps) + e.taker_fee * 10000\n    ELSE PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.buy_slippage_bps)\n  END AS \"Slippage\"\nFROM slippage sl\nJOIN exchanges e ON e.id = sl.exchange_id\nCROSS JOIN params p\nWHERE\n  sl.ts BETWEEN $__timeFrom() AND $__timeTo()\n  AND sl.trade_amount = 10000\n  AND sl.buy_feasible\n  AND e.name IN ($exchanges)\n  AND sl.symbol = '$symbol'\nGROUP BY 1, e.name, e.taker_fee\nORDER BY 1",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "title": "Buy $symbol Slippage ($10k Order, WithFees=$withFees)",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "metric"
+            ],
+            "keepFields": true,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "transparent": true,
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ffqjx58zv5qf4d"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisGridShow": false,
+            "axisLabel": "Slippage (bps)",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineStyle": {
+              "fill": "solid"
+            },
+            "lineWidth": 1,
+            "pointSize": 2,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "always",
+            "showValues": false,
+            "spanNulls": 3600000,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 13,
+        "w": 12,
+        "x": 0,
+        "y": 63
+      },
+      "id": 11,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "median",
+            "p95",
+            "p99",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.3",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ffqjx58zv5qf4d"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH params AS (\n  SELECT\n    CASE\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '180 days' THEN 604800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '7 days' THEN 3600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '1 day' THEN 1800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '12 hours' THEN 900\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '6 hours' THEN 600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '3 hours' THEN 300\n      ELSE 60\n    END AS epoch\n)\n\nSELECT\n  to_timestamp(floor(extract(epoch FROM sl.ts) / p.epoch) * p.epoch) as time,\n  e.name AS metric,\n  CASE\n    WHEN $withFees = 'true' THEN PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.sell_slippage_bps) + e.taker_fee * 10000\n    ELSE PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.sell_slippage_bps)\n  END AS \"Slippage\"\nFROM slippage sl\nJOIN exchanges e ON e.id = sl.exchange_id\nCROSS JOIN params p\nWHERE\n  sl.ts BETWEEN $__timeFrom() AND $__timeTo()\n  AND sl.trade_amount = 50000\n  AND sl.sell_feasible\n  AND e.name IN ($exchanges)\n  AND sl.symbol = '$symbol'\nGROUP BY 1, e.name, e.taker_fee\nORDER BY 1",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "title": "Sell $symbol Slippage ($50k Order, WithFees=$withFees)",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "metric"
+            ],
+            "keepFields": true,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "transparent": true,
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ffqjx58zv5qf4d"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisGridShow": false,
+            "axisLabel": "Slippage (bps)",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineStyle": {
+              "fill": "solid"
+            },
+            "lineWidth": 1,
+            "pointSize": 2,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "always",
+            "showValues": false,
+            "spanNulls": 3600000,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 13,
+        "w": 12,
+        "x": 12,
+        "y": 63
+      },
+      "id": 12,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "median",
+            "p95",
+            "p99",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.3",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ffqjx58zv5qf4d"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH params AS (\n  SELECT\n    CASE\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '180 days' THEN 604800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '7 days' THEN 3600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '1 day' THEN 1800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '12 hours' THEN 900\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '6 hours' THEN 600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '3 hours' THEN 300\n      ELSE 60\n    END AS epoch\n)\n\nSELECT\n  to_timestamp(floor(extract(epoch FROM sl.ts) / p.epoch) * p.epoch) as time,\n  e.name AS metric,\n  CASE\n    WHEN $withFees = 'true' THEN PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.buy_slippage_bps) + e.taker_fee * 10000\n    ELSE PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.buy_slippage_bps)\n  END AS \"Slippage\"\nFROM slippage sl\nJOIN exchanges e ON e.id = sl.exchange_id\nCROSS JOIN params p\nWHERE\n  sl.ts BETWEEN $__timeFrom() AND $__timeTo()\n  AND sl.trade_amount = 50000\n  AND sl.buy_feasible\n  AND e.name IN ($exchanges)\n  AND sl.symbol = '$symbol'\nGROUP BY 1, e.name, e.taker_fee\nORDER BY 1",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "title": "Buy $symbol Slippage ($50k Order, WithFees=$withFees)",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "metric"
+            ],
+            "keepFields": true,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "transparent": true,
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ffqjx58zv5qf4d"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisGridShow": false,
+            "axisLabel": "Slippage (bps)",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineStyle": {
+              "fill": "solid"
+            },
+            "lineWidth": 1,
+            "pointSize": 2,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "always",
+            "showValues": false,
+            "spanNulls": 3600000,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 13,
+        "w": 12,
+        "x": 0,
+        "y": 76
+      },
+      "id": 13,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "median",
+            "p95",
+            "p99",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.3",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ffqjx58zv5qf4d"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH params AS (\n  SELECT\n    CASE\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '180 days' THEN 604800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '7 days' THEN 3600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '1 day' THEN 1800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '12 hours' THEN 900\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '6 hours' THEN 600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '3 hours' THEN 300\n      ELSE 60\n    END AS epoch\n)\n\nSELECT\n  to_timestamp(floor(extract(epoch FROM sl.ts) / p.epoch) * p.epoch) as time,\n  e.name AS metric,\n  CASE\n    WHEN $withFees = 'true' THEN PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.sell_slippage_bps) + e.taker_fee * 10000\n    ELSE PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.sell_slippage_bps)\n  END AS \"Slippage\"\nFROM slippage sl\nJOIN exchanges e ON e.id = sl.exchange_id\nCROSS JOIN params p\nWHERE\n  sl.ts BETWEEN $__timeFrom() AND $__timeTo()\n  AND sl.trade_amount = 500000\n  AND sl.sell_feasible\n  AND e.name IN ($exchanges)\n  AND sl.symbol = '$symbol'\nGROUP BY 1, e.name, e.taker_fee\nORDER BY 1",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "title": "Sell $symbol Slippage ($500k Order, WithFees=$withFees)",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "metric"
+            ],
+            "keepFields": true,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "transparent": true,
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "ffqjx58zv5qf4d"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisGridShow": false,
+            "axisLabel": "Slippage (bps)",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineStyle": {
+              "fill": "solid"
+            },
+            "lineWidth": 1,
+            "pointSize": 2,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "always",
+            "showValues": false,
+            "spanNulls": 3600000,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 13,
+        "w": 12,
+        "x": 12,
+        "y": 76
+      },
+      "id": 14,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "median",
+            "p95",
+            "p99",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.3",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ffqjx58zv5qf4d"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH params AS (\n  SELECT\n    CASE\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '180 days' THEN 604800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '7 days' THEN 3600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '1 day' THEN 1800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '12 hours' THEN 900\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '6 hours' THEN 600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '3 hours' THEN 300\n      ELSE 60\n    END AS epoch\n)\n\nSELECT\n  to_timestamp(floor(extract(epoch FROM sl.ts) / p.epoch) * p.epoch) as time,\n  e.name AS metric,\n  CASE\n    WHEN $withFees = 'true' THEN PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.buy_slippage_bps) + e.taker_fee * 10000\n    ELSE PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sl.buy_slippage_bps)\n  END AS \"Slippage\"\nFROM slippage sl\nJOIN exchanges e ON e.id = sl.exchange_id\nCROSS JOIN params p\nWHERE\n  sl.ts BETWEEN $__timeFrom() AND $__timeTo()\n  AND sl.trade_amount = 500000\n  AND sl.buy_feasible\n  AND e.name IN ($exchanges)\n  AND sl.symbol = '$symbol'\nGROUP BY 1, e.name, e.taker_fee\nORDER BY 1",
+          "refId": "A",
+          "sql": {
+            "columns": [
+              {
+                "parameters": [],
+                "type": "function"
+              }
+            ],
+            "groupBy": [
+              {
+                "property": {
+                  "type": "string"
+                },
+                "type": "groupBy"
+              }
+            ],
+            "limit": 50
+          }
+        }
+      ],
+      "title": "Buy $symbol Slippage ($500k Order, WithFees=$withFees)",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "metric"
+            ],
+            "keepFields": true,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "transparent": true,
+      "type": "timeseries"
+    }
+  ],
+  "preload": false,
+  "schemaVersion": 42,
+  "tags": [
+    "perps-stats",
+    "comparison",
+    "slippage"
+  ],
+  "templating": {
+    "list": [
+      {
+        "allowCustomValue": false,
+        "current": {
+          "text": "All",
+          "value": [
+            "$__all"
+          ]
+        },
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "ffqjx58zv5qf4d"
+        },
+        "definition": "SELECT DISTINCT(name) FROM exchanges ORDER BY name;",
+        "description": "The list of interested exchanges",
+        "includeAll": true,
+        "label": "Exchanges",
+        "multi": true,
+        "name": "exchanges",
+        "options": [],
+        "query": "SELECT DISTINCT(name) FROM exchanges ORDER BY name;",
+        "refresh": 1,
+        "regex": "",
+        "type": "query"
+      },
+      {
+        "allowCustomValue": false,
+        "current": {
+          "text": "AERO",
+          "value": "AERO"
+        },
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "ffqjx58zv5qf4d"
+        },
+        "definition": "SELECT DISTINCT(symbol) FROM tickers\nWHERE ts > timestamp '2026-06-01 00:00:00.000000 +00:00'\nORDER BY symbol;",
+        "description": "The symbol to analyze",
+        "label": "Symbol",
+        "name": "symbol",
+        "options": [],
+        "query": "SELECT DISTINCT(symbol) FROM tickers\nWHERE ts > timestamp '2026-06-01 00:00:00.000000 +00:00'\nORDER BY symbol;",
+        "refresh": 1,
+        "regex": "",
+        "type": "query"
+      },
+      {
+        "allowCustomValue": false,
+        "current": {
+          "text": "true",
+          "value": "true"
+        },
+        "description": "Whether to apply fees",
+        "includeAll": false,
+        "label": "WithFees",
+        "name": "withFees",
+        "options": [
+          {
+            "selected": true,
+            "text": "true",
+            "value": "true"
+          },
+          {
+            "selected": false,
+            "text": "false",
+            "value": "false"
+          }
+        ],
+        "query": "true,false",
+        "type": "custom"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-12h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "06. Perps Symbol Slippage Comparison",
+  "uid": "perps-stats-symbol-slippage-cmp",
+  "version": 1
+}
