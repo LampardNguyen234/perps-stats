@@ -270,6 +270,13 @@ impl RateLimiter {
         Self::new(vec![RateLimit::per_second(5)])
     }
 
+    /// Create preset rate limiter for TxFlow
+    /// - Documented as 50 req/s per IP, but a scan averaging 27 req/s for 18s was cut off
+    ///   (2026-12-24) and stayed blocked for over 40s, so this stays well below.
+    pub fn txflow() -> Self {
+        Self::new(vec![RateLimit::per_second(5)])
+    }
+
     /// Create a disabled rate limiter (no limits)
     /// Useful for testing or when rate limiting is not needed
     pub fn disabled() -> Self {

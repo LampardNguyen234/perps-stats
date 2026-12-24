@@ -21,6 +21,7 @@ use crate::qfex::QfexClient;
 use crate::risex::RiseXClient;
 use crate::standx::StandxClient;
 use crate::tradexyz::TradexyzClient;
+use crate::txflow::TxflowClient;
 use perps_core::traits::IPerps;
 
 /// Returns all supported exchange names. Single source of truth — keep in sync with
@@ -50,6 +51,7 @@ pub fn exchange_names() -> &'static [&'static str] {
         "risex",
         "standx",
         "tradexyz",
+        "txflow",
     ]
 }
 
@@ -113,6 +115,10 @@ pub async fn all_exchanges() -> Vec<(String, Box<dyn IPerps + Send + Sync>)> {
         (
             "nado".to_string(),
             Box::new(NadoClient::new()) as Box<dyn IPerps + Send + Sync>,
+        ),
+        (
+            "txflow".to_string(),
+            Box::new(TxflowClient::new()) as Box<dyn IPerps + Send + Sync>,
         ),
         (
             "ondo".to_string(),
@@ -208,13 +214,14 @@ pub async fn get_exchange(name: &str) -> anyhow::Result<Box<dyn IPerps + Send + 
         "nado" => Ok(Box::new(NadoClient::new())),
         "01" => Ok(Box::new(O1Client::new())),
         "ondo" => Ok(Box::new(OndoClient::new())),
+        "txflow" => Ok(Box::new(TxflowClient::new())),
         "pacifica" => Ok(Box::new(PacificaClient::new())),
         "paradex" => Ok(Box::new(ParadexClient::new())),
         "qfex" => Ok(Box::new(QfexClient::new())),
         "risex" => Ok(Box::new(RiseXClient::new())),
         "standx" => Ok(Box::new(StandxClient::new())),
         "tradexyz" => Ok(Box::new(TradexyzClient::new())),
-        _ => anyhow::bail!("Unsupported exchange: {}. Currently supported: 01, arcus, aster, binance, bitget, bulk, bybit, edgex, extended, gravity, hibachi, hotstuff, hyperliquid, kucoin, lighter, nado, ondo, pacifica, paradex, qfex, risex, standx, tradexyz", name),
+        _ => anyhow::bail!("Unsupported exchange: {}. Currently supported: 01, arcus, aster, binance, bitget, bulk, bybit, edgex, extended, gravity, hibachi, hotstuff, hyperliquid, kucoin, lighter, nado, ondo, pacifica, paradex, qfex, risex, standx, tradexyz, txflow", name),
     }
 }
 
@@ -395,6 +402,19 @@ mod tests {
         }
         assert!(exchange_names().contains(&"ondo"));
         assert!(all_exchanges().await.iter().any(|(name, _)| name == "ondo"));
+    }
+
+    /// Test that TxFlow is registered everywhere and matched ignoring case
+    #[tokio::test]
+    async fn test_txflow_is_registered() {
+        for name in ["txflow", "TXFLOW"] {
+            assert_eq!(get_exchange(name).await.unwrap().get_name(), "txflow");
+        }
+        assert!(exchange_names().contains(&"txflow"));
+        assert!(all_exchanges()
+            .await
+            .iter()
+            .any(|(name, _)| name == "txflow"));
     }
 
     /// Test that unknown exchange returns error

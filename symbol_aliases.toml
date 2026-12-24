@@ -164,5 +164,7 @@ KPEPE = "1000PEPE"
 [01]
 XAU = "PAXG"
 
-
-
+[txflow]
+BRENTOIL = "BZ"
+KBONK = "1000BONK"
+# No KPEPE: TxFlow lists plain PEPE, whose price is 1000 times smaller.

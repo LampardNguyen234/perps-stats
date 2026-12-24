@@ -132,3 +132,15 @@ Read in full at the start of every `/plan` Phase 0; append new entries after eac
 - **2026-12-24 — A plausible price field can be frozen.** Ondo's `/contracts` `indexPrice` did not
   change on any market for 35 minutes; `oraclePrice` in `/mark_prices` is live. Fetch each price
   field twice, some time apart. The sanity-check SQL does not compare index prices.
+- **2026-12-24 — Check how far a REST orderbook reaches, not just that it returns levels.** TxFlow's
+  20 levels end about 1 bps from mid on BTC, so depth at 5 to 20 bps would be silently understated.
+  It also accepts the documented `nSigFigs`/`mantissa` parameters and ignores them. Measure the
+  reach on the tightest markets; if it is short, use a deeper WebSocket channel with no REST fallback.
+- **2026-12-24 — A too-wide candle range can return an empty list instead of an error.** TxFlow does
+  this above 3000 candles, which looks like "no data". Find the limit live and page below it.
+- **2026-12-24 — WebSocket subscribes can be rate limited too.** TxFlow accepts 100 per short window
+  per IP and rejects the rest, leaving those symbols without data. Pace them, and treat a rejection
+  as a failed session.
+- **2026-12-24 — A quiet book is not a stale one.** TxFlow re-sends unchanged books only about every
+  5s, which is the default `staleness_threshold` of `WsOrderbookManager`. Measure the longest silence
+  on thin markets before accepting the default.

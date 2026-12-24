@@ -24,6 +24,7 @@ pub mod risex;
 pub mod standx;
 pub mod symbol_aliases;
 pub mod tradexyz;
+pub mod txflow;
 
 pub use arcus::ArcusClient;
 pub use aster::AsterClient;
@@ -51,5 +52,6 @@ pub use risex::RiseXClient;
 pub use standx::StandxClient;
 pub use symbol_aliases::{init_aliases, resolve_alias, unresolve_alias};
 pub use tradexyz::TradexyzClient;
+pub use txflow::TxflowClient;
 
 pub use perps_core::IPerps;
