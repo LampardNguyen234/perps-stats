@@ -10,9 +10,9 @@
 
 use perps_core::IPerps;
 use perps_exchanges::{
-    AsterClient, BybitClient, ExtendedClient, GravityClient, HibachiClient, HotstuffClient,
-    HyperliquidClient, KucoinClient, LighterClient, NadoClient, O1Client, PacificaClient,
-    ParadexClient, QfexClient,
+    AsterClient, BulkClient, BybitClient, ExtendedClient, GravityClient, HibachiClient,
+    HotstuffClient, HyperliquidClient, KucoinClient, LighterClient, NadoClient, O1Client,
+    PacificaClient, ParadexClient, QfexClient,
 };
 
 // ---------------------------------------------------------------------------
@@ -594,5 +594,34 @@ mod edgex {
         let c = client();
         assert_eq!(c.parse_symbol("BRENTOIL"), "BZUSDC");
         assert_eq!(c.normalize_symbol("BZUSDC"), "BRENTOIL");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Bulk
+// ---------------------------------------------------------------------------
+mod bulk {
+    use super::*;
+
+    #[test]
+    fn symbols_and_aliases_roundtrip() {
+        let aliases_path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../symbol_aliases.toml");
+        perps_exchanges::init_aliases(&aliases_path);
+        let c = BulkClient::new();
+        for (global, exchange) in [
+            ("BTC", "BTC-USD"),
+            ("XAU", "PAXG-USD"),
+            ("XAG", "SILVER-USD"),
+            ("CL", "WTI-USD"),
+            ("BRENTOIL", "BRENT-USD"),
+            ("NATGAS", "NGAS-USD"),
+            ("SP500", "US500-USD"),
+            ("SPCX", "SPACEX-USD"),
+        ] {
+            assert_eq!(c.parse_symbol(global), exchange);
+            assert_eq!(c.parse_symbol(exchange), exchange);
+            assert_eq!(c.normalize_symbol(exchange), global);
+        }
     }
 }

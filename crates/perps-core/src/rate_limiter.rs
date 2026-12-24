@@ -187,6 +187,9 @@ impl RateLimiter {
     }
 
     /// Create preset rate limiter for Pacifica
+    /// - Documented for clients without an API key: 100 credits per rolling 60s, shared by
+    ///   every process on the IP. Requests cost 1 credit or more.
+    /// - 50 per minute leaves room for a second process on the same IP.
     pub fn pacifica() -> Self {
         Self::new(vec![RateLimit::per_second(5), RateLimit::per_minute(50)])
     }
@@ -250,6 +253,14 @@ impl RateLimiter {
         Self::new(vec![RateLimit::per_second(10)])
     }
 
+    /// Create preset rate limiter for Bulk
+    /// - Documented per IP: token bucket of 150 requests, refilled at 5 per second.
+    /// - 120 per 30s uses the burst while averaging 4 per second, leaving room for other
+    ///   clients on the same IP.
+    pub fn bulk() -> Self {
+        Self::new(vec![RateLimit::new(120, Duration::from_secs(30))])
+    }
+
     /// Create a disabled rate limiter (no limits)
     /// Useful for testing or when rate limiting is not needed
     pub fn disabled() -> Self {
@@ -289,15 +300,12 @@ impl RateLimiter {
             self.clean_history(&mut history[i], limit.window, now);
 
             // Check if we've reached the limit
-            if history[i].len() >= limit.max_requests {
-                // We've hit the limit - need to wait until the oldest request expires
-                if let Some(oldest) = history[i].front() {
-                    let elapsed = now.duration_since(*oldest);
-                    if elapsed < limit.window {
-                        let wait = limit.window - elapsed;
-                        max_wait = max_wait.max(wait);
-                    }
-                }
+            // The slot `max_requests` back must leave the window first. That is not always the
+            // oldest entry: the queue also holds future reservations of callers still waiting,
+            // and basing the wait on the oldest would wake all of them at the same instant.
+            if let Some(index) = history[i].len().checked_sub(limit.max_requests) {
+                let wait = (history[i][index] + limit.window).saturating_duration_since(now);
+                max_wait = max_wait.max(wait);
             }
         }
 
@@ -510,6 +518,20 @@ mod tests {
             "Total duration {}ms, expected >= 1950ms",
             after_ninth.as_millis()
         );
+    }
+
+    /// More callers than one window can hold must spread over later windows, not all
+    /// wake together when the first window ends.
+    #[tokio::test]
+    async fn test_queued_callers_spread_over_windows() {
+        let limiter = RateLimiter::new(vec![RateLimit::new(2, Duration::from_secs(60))]);
+        let first = limiter.reserve_slot().await;
+        let mut waits = vec![0];
+        for _ in 1..6 {
+            let slot = limiter.reserve_slot().await;
+            waits.push(slot.duration_since(first).as_secs());
+        }
+        assert_eq!(waits, [0, 0, 60, 60, 120, 120]);
     }
 
     #[tokio::test]

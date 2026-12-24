@@ -12,8 +12,17 @@ use perps_core::{
 use rust_decimal::Decimal;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
 
 const BASE_URL: &str = "https://api.pacifica.fi/api/v1";
+
+/// `/info/prices` returns every symbol at once, so one response serves a whole batch of
+/// per-symbol ticker calls.
+const PRICES_CACHE_TTL: Duration = Duration::from_secs(10);
+
+/// `/info/prices` response and when it was fetched.
+type CachedPrices = (Instant, Arc<Vec<PacificaPrice>>);
 
 /// A client for the Pacifica exchange (StarkEx-based L2 DEX).
 #[derive(Clone)]
@@ -23,6 +32,9 @@ pub struct PacificaClient {
     symbols_cache: SymbolsCache,
     /// Rate limiter for API requests
     rate_limiter: Arc<RateLimiter>,
+    /// Last `/info/prices` response. The lock is held across the fetch so that concurrent
+    /// callers wait for one request instead of each sending their own.
+    prices_cache: Arc<Mutex<Option<CachedPrices>>>,
     /// Present when `DATABASE_URL` is set and `ENABLE_ORDERBOOK_STREAMING=true` - same
     /// convention as `arcus`/`edgex`/`gravity`. When present, `get_orderbook` uses a
     /// persistent WebSocket connection via `WsOrderbookManager` instead of REST for the
@@ -61,6 +73,7 @@ impl PacificaClient {
             http,
             symbols_cache: SymbolsCache::new(),
             rate_limiter: Arc::new(RateLimiter::pacifica()),
+            prices_cache: Arc::new(Mutex::new(None)),
             stream_manager,
         }
     }
@@ -73,6 +86,19 @@ impl PacificaClient {
                 Ok(markets.into_iter().map(|m| m.symbol).collect())
             })
             .await
+    }
+
+    /// Fetch prices for all symbols, reusing a response younger than `PRICES_CACHE_TTL`.
+    async fn get_prices(&self) -> Result<Arc<Vec<PacificaPrice>>> {
+        let mut cache = self.prices_cache.lock().await;
+        if let Some((fetched_at, prices)) = cache.as_ref() {
+            if fetched_at.elapsed() < PRICES_CACHE_TTL {
+                return Ok(prices.clone());
+            }
+        }
+        let prices: Arc<Vec<PacificaPrice>> = Arc::new(self.get("/info/prices").await?);
+        *cache = Some((Instant::now(), prices.clone()));
+        Ok(prices)
     }
 
     /// Fetch orderbook from REST API with specific aggregation level
@@ -274,10 +300,10 @@ impl IPerps for PacificaClient {
     async fn get_ticker(&self, symbol: &str) -> Result<Ticker> {
         let symbol = self.parse_symbol(symbol);
         // Get all prices and filter for the symbol
-        let prices: Vec<PacificaPrice> = self.get("/info/prices").await?;
+        let prices = self.get_prices().await?;
 
         let price = prices
-            .into_iter()
+            .iter()
             .find(|p| p.symbol == symbol)
             .ok_or_else(|| anyhow!("Price data for {} not found", symbol))?;
 
@@ -295,8 +321,14 @@ impl IPerps for PacificaClient {
             Decimal::ZERO
         };
 
-        // Get orderbook for best bid/ask with quantities
-        let multi_orderbook = self.get_orderbook(&symbol, 1).await?;
+        // Best bid/ask only needs the finest book, so over REST skip `get_orderbook`, which
+        // may spend up to 3 requests widening the depth.
+        let multi_orderbook = if self.stream_manager.is_some() {
+            self.get_orderbook(&symbol, 1).await?
+        } else {
+            let (book, _) = self.fetch_orderbook_with_agg_level(&symbol, 1).await?;
+            MultiResolutionOrderbook::from_single(book)
+        };
         let orderbook = multi_orderbook
             .best_for_tight_spreads()
             .ok_or_else(|| anyhow::anyhow!("No orderbook available for {}", symbol))?;
@@ -347,10 +379,10 @@ impl IPerps for PacificaClient {
     }
 
     async fn get_all_tickers(&self) -> Result<Vec<Ticker>> {
-        let prices: Vec<PacificaPrice> = self.get("/info/prices").await?;
+        let prices = self.get_prices().await?;
         let mut tickers = Vec::new();
 
-        for price in prices {
+        for price in prices.iter() {
             let last_price = Decimal::from_str(&price.mid).unwrap_or(Decimal::ZERO);
             let mark_price = Decimal::from_str(&price.mark).unwrap_or(Decimal::ZERO);
             let index_price = Decimal::from_str(&price.oracle).unwrap_or(Decimal::ZERO);
@@ -455,7 +487,7 @@ impl IPerps for PacificaClient {
         // Fetch sequentially, escalating to a coarser (wider-bucket) resolution only
         // when the previous one didn't reach target and still has room to improve.
         // Most symbols stop well short of paying for all 3 (fine/mid/coarse) against
-        // Pacifica's tight 75 req/min budget.
+        // Pacifica's tight request budget (see `RateLimiter::pacifica`).
         let orderbooks = fetch_orderbooks_escalating(
             &[1, mid_agg_level, 100],
             &CONFIG,
@@ -520,10 +552,10 @@ impl IPerps for PacificaClient {
     async fn get_funding_rate(&self, symbol: &str) -> Result<FundingRate> {
         let symbol = self.parse_symbol(symbol);
         // Funding rate is included in the prices endpoint
-        let prices: Vec<PacificaPrice> = self.get("/info/prices").await?;
+        let prices = self.get_prices().await?;
 
         let price = prices
-            .into_iter()
+            .iter()
             .find(|p| p.symbol == symbol)
             .ok_or_else(|| anyhow!("Price data for {} not found", symbol))?;
 

@@ -11,7 +11,7 @@ use tokio::sync::Mutex;
 
 #[derive(Args)]
 pub struct StreamArgs {
-    /// Exchange to stream from (supported: arcus, aster, binance, bitget, edgex, hyperliquid, bybit, kucoin, lighter, paradex, qfex, 01)
+    /// Exchange to stream from (supported: arcus, aster, binance, bitget, bulk, edgex, hyperliquid, bybit, kucoin, lighter, paradex, qfex, 01)
     #[arg(short, long, default_value = "binance")]
     pub exchange: String,
 
@@ -55,6 +55,7 @@ pub async fn execute(args: StreamArgs) -> Result<()> {
             | "aster"
             | "binance"
             | "bitget"
+            | "bulk"
             | "edgex"
             | "hyperliquid"
             | "bybit"
@@ -64,7 +65,7 @@ pub async fn execute(args: StreamArgs) -> Result<()> {
             | "qfex"
             | "01"
     ) {
-        anyhow::bail!("Only 'arcus', 'aster', 'binance', 'bitget', 'edgex', 'hyperliquid', 'bybit', 'kucoin', 'lighter', 'paradex', 'qfex', and '01' exchanges are currently supported for streaming");
+        anyhow::bail!("Only 'arcus', 'aster', 'binance', 'bitget', 'bulk', 'edgex', 'hyperliquid', 'bybit', 'kucoin', 'lighter', 'paradex', 'qfex', and '01' exchanges are currently supported for streaming");
     }
 
     // Parse data types
@@ -108,7 +109,8 @@ pub async fn execute(args: StreamArgs) -> Result<()> {
     if (args.exchange == "kucoin"
         || args.exchange == "bybit"
         || args.exchange == "lighter"
-        || args.exchange == "bitget")
+        || args.exchange == "bitget"
+        || args.exchange == "bulk")
         && data_types.contains(&StreamDataType::FundingRate)
     {
         anyhow::bail!(
@@ -184,7 +186,10 @@ pub async fn execute(args: StreamArgs) -> Result<()> {
             // (kPEPE, kSHIB, ...) are case-sensitive lowercase-k - use parse_symbol
             // instead of blanket uppercasing so those survive.
             let hl_client = perps_exchanges::hyperliquid::HyperliquidClient::new();
-            args.symbols.iter().map(|s| hl_client.parse_symbol(s)).collect()
+            args.symbols
+                .iter()
+                .map(|s| hl_client.parse_symbol(s))
+                .collect()
         }
         "bybit" => {
             // For Bybit, use BTCUSDT format
@@ -269,6 +274,10 @@ pub async fn execute(args: StreamArgs) -> Result<()> {
             }
             "bitget" => {
                 let ws_client = perps_exchanges::bitget::BitgetWsClient::new();
+                Box::new(ws_client.stream_multi(config).await?)
+            }
+            "bulk" => {
+                let ws_client = perps_exchanges::bulk::BulkWsClient::new();
                 Box::new(ws_client.stream_multi(config).await?)
             }
             "kucoin" => {

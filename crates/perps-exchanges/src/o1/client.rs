@@ -262,14 +262,14 @@ impl O1Client {
         tracing::debug!("Fetching 01 markets info");
         let info: NordMarketsInfo = self.get_request("/info").await?;
 
-        // Only "clob" markets expose a public orderbook (`/market/{id}/orderbook`);
+        // Only markets with a CLOB expose a public orderbook (`/market/{id}/orderbook`);
         // "rfq" markets 404 on it. Since orderbook/liquidity data is core to this
         // project, RFQ-mode markets are filtered out entirely rather than exposed
         // as tickers with no book.
         let clob_markets: Vec<NordMarketInfo> = info
             .markets
             .into_iter()
-            .filter(|m| m.mode == "clob")
+            .filter(|m| m.clob != "none")
             .collect();
 
         let mut entries = HashMap::new();

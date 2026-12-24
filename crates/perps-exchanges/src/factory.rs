@@ -2,6 +2,7 @@ use crate::arcus::ArcusClient;
 use crate::aster::AsterClient;
 use crate::binance::BinanceClient;
 use crate::bitget::BitgetClient;
+use crate::bulk::BulkClient;
 use crate::bybit::BybitClient;
 use crate::edgex::EdgexClient;
 use crate::extended::ExtendedClient;
@@ -30,6 +31,7 @@ pub fn exchange_names() -> &'static [&'static str] {
         "aster",
         "binance",
         "bitget",
+        "bulk",
         "bybit",
         "edgex",
         "extended",
@@ -61,6 +63,10 @@ pub async fn all_exchanges() -> Vec<(String, Box<dyn IPerps + Send + Sync>)> {
         (
             "bitget".to_string(),
             Box::new(BitgetClient::new()) as Box<dyn IPerps + Send + Sync>,
+        ),
+        (
+            "bulk".to_string(),
+            Box::new(BulkClient::new()) as Box<dyn IPerps + Send + Sync>,
         ),
         (
             "bybit".to_string(),
@@ -177,6 +183,7 @@ pub async fn get_exchange(name: &str) -> anyhow::Result<Box<dyn IPerps + Send + 
             Ok(Box::new(client))
         }
         "bitget" => Ok(Box::new(BitgetClient::new())),
+        "bulk" => Ok(Box::new(BulkClient::new())),
         "bybit" => Ok(Box::new(BybitClient::new())),
         "edgex" => Ok(Box::new(EdgexClient::new())),
         "extended" => {
@@ -200,7 +207,7 @@ pub async fn get_exchange(name: &str) -> anyhow::Result<Box<dyn IPerps + Send + 
         "risex" => Ok(Box::new(RiseXClient::new())),
         "standx" => Ok(Box::new(StandxClient::new())),
         "tradexyz" => Ok(Box::new(TradexyzClient::new())),
-        _ => anyhow::bail!("Unsupported exchange: {}. Currently supported: 01, arcus, aster, binance, bitget, bybit, edgex, extended, gravity, hibachi, hotstuff, hyperliquid, kucoin, lighter, nado, pacifica, paradex, qfex, risex, standx, tradexyz", name),
+        _ => anyhow::bail!("Unsupported exchange: {}. Currently supported: 01, arcus, aster, binance, bitget, bulk, bybit, edgex, extended, gravity, hibachi, hotstuff, hyperliquid, kucoin, lighter, nado, pacifica, paradex, qfex, risex, standx, tradexyz", name),
     }
 }
 
@@ -352,6 +359,24 @@ mod tests {
         assert!(
             exchanges.iter().any(|(name, _)| name == "standx"),
             "standx missing from all_exchanges()"
+        );
+    }
+
+    /// Test that Bulk exchange can be created via factory, ignoring case
+    #[tokio::test]
+    async fn test_get_exchange_bulk() {
+        for name in ["bulk", "BULK", "Bulk"] {
+            assert_eq!(get_exchange(name).await.unwrap().get_name(), "bulk");
+        }
+    }
+
+    /// Test that Bulk is registered everywhere
+    #[tokio::test]
+    async fn test_all_exchanges_includes_bulk() {
+        assert!(exchange_names().contains(&"bulk"));
+        assert!(
+            all_exchanges().await.iter().any(|(name, _)| name == "bulk"),
+            "bulk missing from all_exchanges()"
         );
     }
 

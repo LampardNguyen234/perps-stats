@@ -333,7 +333,7 @@ mod tests {
             imf: 0.02,
             mmf: 0.01,
             cmf: 0.0125,
-            mode: "clob".to_string(),
+            clob: "normal".to_string(),
         };
 
         let market = nord_market_to_market(&m);

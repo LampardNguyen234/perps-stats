@@ -115,7 +115,7 @@ pub(crate) fn to_global_symbol(exchange_symbol: &str) -> String {
 ///
 /// All market data is served from `https://api.arcus.xyz` without authentication.
 ///
-/// Symbol format: global `"BTC"` <-> Arcus `"BTC-USD"`; aliasing (e.g. `"SKHYNIX"` -> `"SKHY"`)
+/// Symbol format: global `"BTC"` <-> Arcus `"BTC-USD"`; any aliasing
 /// goes through `symbol_aliases.toml`, never hardcoded here.
 ///
 /// `/v1/markets` does not expose bid/ask, so `get_ticker`/`get_all_tickers` always make an
