@@ -11,7 +11,7 @@ use tokio::sync::Mutex;
 
 #[derive(Args)]
 pub struct StreamArgs {
-    /// Exchange to stream from (supported: arcus, aster, binance, bitget, bulk, edgex, hyperliquid, bybit, kucoin, lighter, ondo, paradex, qfex, 01)
+    /// Exchange to stream from (supported: arcus, aster, binance, bitget, bulk, edgex, hyperliquid, bybit, kucoin, lighter, ondo, paradex, phoenix, qfex, txflow, 01)
     #[arg(short, long, default_value = "binance")]
     pub exchange: String,
 
@@ -63,10 +63,12 @@ pub async fn execute(args: StreamArgs) -> Result<()> {
             | "lighter"
             | "ondo"
             | "paradex"
+            | "phoenix"
             | "qfex"
+            | "txflow"
             | "01"
     ) {
-        anyhow::bail!("Only 'arcus', 'aster', 'binance', 'bitget', 'bulk', 'edgex', 'hyperliquid', 'bybit', 'kucoin', 'lighter', 'ondo', 'paradex', 'qfex', and '01' exchanges are currently supported for streaming");
+        anyhow::bail!("Only 'arcus', 'aster', 'binance', 'bitget', 'bulk', 'edgex', 'hyperliquid', 'bybit', 'kucoin', 'lighter', 'ondo', 'paradex', 'phoenix', 'qfex', 'txflow', and '01' exchanges are currently supported for streaming");
     }
 
     // Parse data types
@@ -283,6 +285,14 @@ pub async fn execute(args: StreamArgs) -> Result<()> {
             }
             "ondo" => {
                 let ws_client = perps_exchanges::ondo::OndoWsClient::new();
+                Box::new(ws_client.stream_multi(config).await?)
+            }
+            "phoenix" => {
+                let ws_client = perps_exchanges::phoenix::PhoenixWsClient::new();
+                Box::new(ws_client.stream_multi(config).await?)
+            }
+            "txflow" => {
+                let ws_client = perps_exchanges::txflow::TxflowWsClient::new();
                 Box::new(ws_client.stream_multi(config).await?)
             }
             "kucoin" => {

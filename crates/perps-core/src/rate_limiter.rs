@@ -277,6 +277,12 @@ impl RateLimiter {
         Self::new(vec![RateLimit::per_second(5)])
     }
 
+    /// Create preset rate limiter for Phoenix
+    /// - Undocumented. Measured (2026-12-24): bursts of 23 requests, refilled at 1 per second.
+    pub fn phoenix() -> Self {
+        Self::new(vec![RateLimit::new(20, Duration::from_secs(20))])
+    }
+
     /// Create a disabled rate limiter (no limits)
     /// Useful for testing or when rate limiting is not needed
     pub fn disabled() -> Self {

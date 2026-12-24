@@ -12,7 +12,7 @@ use perps_core::IPerps;
 use perps_exchanges::{
     AsterClient, BulkClient, BybitClient, ExtendedClient, GravityClient, HibachiClient,
     HotstuffClient, HyperliquidClient, KucoinClient, LighterClient, NadoClient, O1Client,
-    OndoClient, PacificaClient, ParadexClient, QfexClient, TxflowClient,
+    OndoClient, PacificaClient, ParadexClient, PhoenixClient, QfexClient, TxflowClient,
 };
 
 // ---------------------------------------------------------------------------
@@ -667,6 +667,29 @@ mod txflow {
             ("CL", "CL-USDC"),
             ("BRENTOIL", "BZ-USDC"),
             ("KBONK", "1000BONK-USDC"),
+        ] {
+            assert_eq!(c.parse_symbol(global), exchange);
+            assert_eq!(c.parse_symbol(exchange), exchange);
+            assert_eq!(c.normalize_symbol(exchange), global);
+            assert_eq!(c.normalize_symbol(global), global);
+        }
+    }
+}
+
+mod phoenix {
+    use super::*;
+
+    #[test]
+    fn symbols_and_aliases_roundtrip() {
+        let aliases_path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../symbol_aliases.toml");
+        perps_exchanges::init_aliases(&aliases_path);
+        let c = PhoenixClient::new();
+        for (global, exchange) in [
+            ("BTC", "BTC"),
+            ("XAU", "GOLD"),
+            ("CL", "WTIOIL"),
+            ("KPEPE", "kPEPE"),
         ] {
             assert_eq!(c.parse_symbol(global), exchange);
             assert_eq!(c.parse_symbol(exchange), exchange);

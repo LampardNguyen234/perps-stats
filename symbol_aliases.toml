@@ -168,3 +168,14 @@ XAU = "PAXG"
 BRENTOIL = "BZ"
 KBONK = "1000BONK"
 # No KPEPE: TxFlow lists plain PEPE, whose price is 1000 times smaller.
+
+[phoenix]
+XAU = "GOLD"
+XAG = "SILVER"
+XCU = "COPPER"
+CL = "WTIOIL"
+# Mixed-case names, as on Hyperliquid.
+KPEPE = "kPEPE"
+KSHIB = "kSHIB"
+KBONK = "kBONK"
+# No SKHYNIX: Phoenix's SKHY costs about $126 while SK Hynix trades near $885 (SKHX on tradexyz).
