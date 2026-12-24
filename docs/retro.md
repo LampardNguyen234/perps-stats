@@ -144,3 +144,11 @@ Read in full at the start of every `/plan` Phase 0; append new entries after eac
 - **2026-12-24 — A quiet book is not a stale one.** TxFlow re-sends unchanged books only about every
   5s, which is the default `staleness_threshold` of `WsOrderbookManager`. Measure the longest silence
   on thin markets before accepting the default.
+- **2026-12-24 — A short rate test can measure only the burst allowance.** Phoenix handled 2 req/s for
+  12s but refills at 1 req/s after a burst of 23. Use up the burst first, then count successes for
+  about 45s.
+- **2026-12-24 — If a WebSocket sends books only on change, let the connection show liveness.** Phoenix
+  books were silent for up to 52s yet correct. Subscribe to a channel that always ticks (`allMids`),
+  time out on that, and allow a long `staleness_threshold`.
+- **2026-12-24 — The same ticker can be a different security.** `SKHY` (about $126) is not SK Hynix's
+  main listing (about $885). Compare prices before adding an alias.
