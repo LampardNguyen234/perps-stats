@@ -1131,7 +1131,7 @@ async fn spawn_symbol_recheck_task(
                     continue;
                 }
 
-                let live_markets = match client.get_markets().await {
+                let live_markets = match with_call_timeout(client.get_markets()).await {
                     Ok(markets) => markets,
                     Err(e) => {
                         tracing::warn!(%exchange, error = %e, "Symbol recheck: failed to fetch live markets");
@@ -1165,6 +1165,23 @@ async fn spawn_symbol_recheck_task(
 
         Ok(())
     }))
+}
+
+/// Upper bound for one exchange call in the report loops. Most clients set no HTTP timeout, and
+/// each cycle waits for all of its calls, so one that never returns would stop that data type
+/// for good. Generous because a call may first wait about a minute for its rate limiter.
+const EXCHANGE_CALL_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Await an exchange call, turning one that exceeds `EXCHANGE_CALL_TIMEOUT` into an error.
+async fn with_call_timeout<T>(call: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+    tokio::time::timeout(EXCHANGE_CALL_TIMEOUT, call)
+        .await
+        .unwrap_or_else(|_| {
+            Err(anyhow::anyhow!(
+                "no response within {}s",
+                EXCHANGE_CALL_TIMEOUT.as_secs()
+            ))
+        })
 }
 
 /// Spawn liquidity report task.
@@ -1243,7 +1260,7 @@ async fn spawn_liquidity_report_task(
                         let symbol = symbol.clone();
 
                         Some(async move {
-                            match client.get_orderbook(&symbol, 1000).await {
+                            match with_call_timeout(client.get_orderbook(&symbol, 1000)).await {
                                 Ok(multi_orderbook) => {
                                     let is_empty = multi_orderbook
                                         .best_for_tight_spreads()
@@ -1494,7 +1511,7 @@ async fn spawn_ticker_report_task(
                         let symbol = symbol.clone();
 
                         Some(async move {
-                            match client.get_ticker(&symbol).await {
+                            match with_call_timeout(client.get_ticker(&symbol)).await {
                                 Ok(ticker) => {
                                     if !ticker.is_empty() {
                                         Some((exchange, ticker))
