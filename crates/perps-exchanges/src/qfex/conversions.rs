@@ -361,6 +361,15 @@ pub fn to_global_symbol(qfex_symbol: &str) -> String {
     qfex_symbol.trim_end_matches("-USD").to_string()
 }
 
+/// Whether a QFEX symbol is quoted in USD.
+///
+/// Everything downstream treats prices and notionals as USD. Markets in another currency
+/// (`SAMSUNG-KRW`, `KIOXIA-JPY`, ...) report price, turnover, open interest and book depth in
+/// that currency, so they must be left out rather than stored as dollars.
+pub fn is_usd_quoted(qfex_symbol: &str) -> bool {
+    qfex_symbol.ends_with("-USD")
+}
+
 /// QFEX symbols quoted in KRW instead of the default USD (base name, post-alias-resolution).
 const KRW_QUOTED: &[&str] = &["SAMSUNG", "SKHYNIX"];
 
@@ -582,5 +591,12 @@ mod tests {
         assert_eq!(fr.symbol, "NVDA");
         assert_eq!(fr.funding_rate, Decimal::from_f64(-0.0005).unwrap());
         assert_eq!(fr.funding_interval, 8);
+    }
+
+    #[test]
+    fn test_only_usd_quoted_markets_are_kept() {
+        assert!(is_usd_quoted("NVDA-USD"));
+        assert!(!is_usd_quoted("SAMSUNG-KRW"));
+        assert!(!is_usd_quoted("USD-JPY"));
     }
 }

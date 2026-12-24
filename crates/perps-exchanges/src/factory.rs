@@ -14,6 +14,7 @@ use crate::kucoin::KucoinClient;
 use crate::lighter::LighterClient;
 use crate::nado::NadoClient;
 use crate::o1::O1Client;
+use crate::ondo::OndoClient;
 use crate::pacifica::PacificaClient;
 use crate::paradex::ParadexClient;
 use crate::qfex::QfexClient;
@@ -42,6 +43,7 @@ pub fn exchange_names() -> &'static [&'static str] {
         "kucoin",
         "lighter",
         "nado",
+        "ondo",
         "pacifica",
         "paradex",
         "qfex",
@@ -111,6 +113,10 @@ pub async fn all_exchanges() -> Vec<(String, Box<dyn IPerps + Send + Sync>)> {
         (
             "nado".to_string(),
             Box::new(NadoClient::new()) as Box<dyn IPerps + Send + Sync>,
+        ),
+        (
+            "ondo".to_string(),
+            Box::new(OndoClient::new()) as Box<dyn IPerps + Send + Sync>,
         ),
         (
             "01".to_string(),
@@ -201,13 +207,14 @@ pub async fn get_exchange(name: &str) -> anyhow::Result<Box<dyn IPerps + Send + 
         "lighter" => Ok(Box::new(LighterClient::new())),
         "nado" => Ok(Box::new(NadoClient::new())),
         "01" => Ok(Box::new(O1Client::new())),
+        "ondo" => Ok(Box::new(OndoClient::new())),
         "pacifica" => Ok(Box::new(PacificaClient::new())),
         "paradex" => Ok(Box::new(ParadexClient::new())),
         "qfex" => Ok(Box::new(QfexClient::new())),
         "risex" => Ok(Box::new(RiseXClient::new())),
         "standx" => Ok(Box::new(StandxClient::new())),
         "tradexyz" => Ok(Box::new(TradexyzClient::new())),
-        _ => anyhow::bail!("Unsupported exchange: {}. Currently supported: 01, arcus, aster, binance, bitget, bulk, bybit, edgex, extended, gravity, hibachi, hotstuff, hyperliquid, kucoin, lighter, nado, pacifica, paradex, qfex, risex, standx, tradexyz", name),
+        _ => anyhow::bail!("Unsupported exchange: {}. Currently supported: 01, arcus, aster, binance, bitget, bulk, bybit, edgex, extended, gravity, hibachi, hotstuff, hyperliquid, kucoin, lighter, nado, ondo, pacifica, paradex, qfex, risex, standx, tradexyz", name),
     }
 }
 
@@ -378,6 +385,16 @@ mod tests {
             all_exchanges().await.iter().any(|(name, _)| name == "bulk"),
             "bulk missing from all_exchanges()"
         );
+    }
+
+    /// Test that Ondo is registered everywhere and matched ignoring case
+    #[tokio::test]
+    async fn test_ondo_is_registered() {
+        for name in ["ondo", "ONDO"] {
+            assert_eq!(get_exchange(name).await.unwrap().get_name(), "ondo");
+        }
+        assert!(exchange_names().contains(&"ondo"));
+        assert!(all_exchanges().await.iter().any(|(name, _)| name == "ondo"));
     }
 
     /// Test that unknown exchange returns error

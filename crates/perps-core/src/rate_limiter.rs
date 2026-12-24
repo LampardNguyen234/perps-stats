@@ -261,6 +261,15 @@ impl RateLimiter {
         Self::new(vec![RateLimit::new(120, Duration::from_secs(30))])
     }
 
+    /// Create preset rate limiter for Ondo Perps
+    /// - The only documented figure is 1 req/s for API-key accounts; nothing is published for
+    ///   public endpoints. Measured without a key (2026-12-24): 10 req/s held for 10s, while
+    ///   bursts were cut off after about 67 requests.
+    /// - Retrying during a cut-off seemed to prolong it, so this stays well below that.
+    pub fn ondo() -> Self {
+        Self::new(vec![RateLimit::per_second(5)])
+    }
+
     /// Create a disabled rate limiter (no limits)
     /// Useful for testing or when rate limiting is not needed
     pub fn disabled() -> Self {

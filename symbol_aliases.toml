@@ -108,6 +108,15 @@ CL = "WTI"
 # as Hyperliquid's "1000x" tokens. Global canonical name (left side) is KPEPE.
 KPEPE = "kPEPE"
 
+[ondo]
+CL = "WTI"
+BRENTOIL = "BRENT"
+SP500 = "US500"
+SAMSUNG = "SMSN"
+XCU = "COPPER"
+# Ondo markets are case-sensitive (kPEPE-USD.P, not KPEPE-USD.P).
+KPEPE = "kPEPE"
+
 [pacifica]
 XCU = "COPPER"
 

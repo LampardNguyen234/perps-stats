@@ -132,7 +132,12 @@ impl QfexClient {
             .get("/md/contracts", &[])
             .await
             .context("failed to fetch /md/contracts")?;
-        let data: Vec<SymbolMetrics> = resp.data.iter().map(contract_to_symbol_metrics).collect();
+        let data: Vec<SymbolMetrics> = resp
+            .data
+            .iter()
+            .filter(|contract| is_usd_quoted(&contract.ticker_id))
+            .map(contract_to_symbol_metrics)
+            .collect();
 
         {
             let mut guard = self.metrics_cache.write().await;
@@ -183,7 +188,8 @@ impl IPerps for QfexClient {
 
     /// Fetch all active markets from `GET /refdata`.
     ///
-    /// Items whose `status` field is not `"ACTIVE"` are silently excluded.
+    /// Items whose `status` field is not `"ACTIVE"`, or that are not quoted in USD, are
+    /// silently excluded.
     /// Individual items that fail to convert are warned and skipped rather than failing
     /// the entire call.
     async fn get_markets(&self) -> Result<Vec<Market>> {
@@ -197,7 +203,7 @@ impl IPerps for QfexClient {
         let markets: Vec<Market> = resp
             .data
             .iter()
-            .filter(|item| item.status.as_deref() == Some("ACTIVE"))
+            .filter(|item| item.status.as_deref() == Some("ACTIVE") && is_usd_quoted(&item.symbol))
             .filter_map(|item| match refdata_item_to_market(item) {
                 Ok(mut m) => {
                     m.symbol = self.normalize_symbol(&item.symbol);

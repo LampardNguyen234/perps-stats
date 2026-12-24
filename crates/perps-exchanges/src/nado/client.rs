@@ -16,6 +16,12 @@ use std::sync::Arc;
 use tokio::sync::OnceCell;
 use tracing;
 
+/// Markets whose price is not comparable with the same symbol on other exchanges.
+///
+/// - `SNDK`: never adjusted for the stock's 8-for-1 split, so it trades at 8x the share price
+///   (checked 2026-12-24). Remove it from here once Nado's price matches again.
+const EXCLUDED_MARKETS: &[&str] = &["SNDK-PERP_USDT0"];
+
 const ARCHIVE_URL: &str = "https://archive.prod.nado.xyz/v2";
 
 #[derive(Clone)]
@@ -150,7 +156,9 @@ impl NadoClient {
     async fn fetch_contracts(&self) -> Result<ContractsResponse> {
         let url = format!("{}/contracts?edge=true", self.archive_url);
         tracing::debug!("Fetching contracts from Nano: {}", url);
-        self.get(&url).await
+        let mut contracts: ContractsResponse = self.get(&url).await?;
+        contracts.retain(|ticker_id, _| !EXCLUDED_MARKETS.contains(&ticker_id.as_str()));
+        Ok(contracts)
     }
 
     async fn fetch_orderbook_rest(&self, ticker_id: &str, depth: u32) -> Result<(Orderbook, u64)> {
@@ -227,6 +235,7 @@ impl IPerps for NadoClient {
 
         let markets = pairs
             .into_iter()
+            .filter(|pair| !EXCLUDED_MARKETS.contains(&pair.ticker_id.as_str()))
             .map(|pair| {
                 let mut m = super::conversions::pair_to_market(&pair)?;
                 m.symbol = self.normalize_symbol(&m.symbol);

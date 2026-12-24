@@ -117,3 +117,18 @@ Read in full at the start of every `/plan` Phase 0; append new entries after eac
   no HTTP timeout and `start` waits for every call in a cycle, so tickers stopped for 18 days while
   liquidity kept running and nothing was logged. Wrap exchange calls in long-running loops with
   `with_call_timeout` (`src/commands/start.rs`).
+- **2026-12-24 — A live test that skips on any transport error can hide a client that never
+  connects.** Ondo accepts only TLS 1.3, which native TLS on macOS lacks, so every request failed
+  while the suite reported "ok". `curl` and Node worked, so probing the API did not show it. Skip
+  only if a plain TCP connection fails (`tests/ondo_integration_tests.rs`), and run the CLI before
+  trusting the suite. For TLS 1.3-only hosts use `use_rustls_tls()` and `yawc` (see `ondo/`).
+- **2026-12-24 — Check which funding rate a field means.** Ondo's `fundingRate` is the last settled
+  hour; the live estimate that other exchanges report is `nextFundingRate`.
+- **2026-12-24 — One API can use two symbol formats.** Ondo's `/history` wants `BTCUSD.P` and answers
+  `BTC-USD.P` with an empty result instead of an error.
+- **2026-12-24 — A WebSocket server may require traffic from the client, not just an open socket.**
+  Ondo closes a connection after 60s without a client message even while it streams data. Send
+  pings on a fixed schedule, and watch a new stream for longer than 60s before calling it done.
+- **2026-12-24 — A plausible price field can be frozen.** Ondo's `/contracts` `indexPrice` did not
+  change on any market for 35 minutes; `oraclePrice` in `/mark_prices` is live. Fetch each price
+  field twice, some time apart. The sanity-check SQL does not compare index prices.
