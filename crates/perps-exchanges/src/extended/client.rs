@@ -599,7 +599,7 @@ impl IPerps for ExtendedClient {
         let next_funding_time = if stats.next_funding_rate > 0 {
             Utc.timestamp_millis_opt(stats.next_funding_rate).unwrap()
         } else {
-            Utc::now() + chrono::Duration::hours(8) // Default to 8 hours from now
+            Utc::now() + chrono::Duration::hours(1) // Default to 1 hour from now
         };
 
         Ok(FundingRate {
@@ -608,23 +608,49 @@ impl IPerps for ExtendedClient {
             funding_time: Utc::now(), // Current time as Extended doesn't provide last funding time
             predicted_rate: Decimal::ZERO, // Not provided
             next_funding_time,
-            funding_interval: 8,                   // Assume 8 hours (standard)
+            funding_interval: 1, // Charged hourly
             funding_rate_cap_floor: Decimal::ZERO, // Not provided
         })
     }
 
     async fn get_funding_rate_history(
         &self,
-        _symbol: &str,
-        _start_time: Option<DateTime<Utc>>,
-        _end_time: Option<DateTime<Utc>>,
-        _limit: Option<u32>,
+        symbol: &str,
+        start_time: Option<DateTime<Utc>>,
+        end_time: Option<DateTime<Utc>>,
+        limit: Option<u32>,
     ) -> Result<Vec<FundingRate>> {
-        // Extended Exchange doesn't provide funding rate history
-        // Only current funding rate is available in the stats endpoint
-        Err(anyhow!(
-            "get_funding_rate_history is not supported by Extended Exchange (only current rate available via get_funding_rate)"
-        ))
+        let end = end_time.unwrap_or_else(Utc::now);
+        let start = start_time.unwrap_or_else(|| end - chrono::Duration::days(7));
+        let rates: Vec<ExtendedFundingRate> = self
+            .get(&format!(
+                "/info/{}/funding?startTime={}&endTime={}",
+                self.parse_symbol(symbol),
+                start.timestamp_millis(),
+                end.timestamp_millis()
+            ))
+            .await?;
+
+        // Newest first. The API's own `limit` is not reliable: it returns more than asked for.
+        rates
+            .into_iter()
+            .take(limit.map_or(usize::MAX, |l| l as usize))
+            .map(|r| {
+                let funding_time = Utc
+                    .timestamp_millis_opt(r.timestamp)
+                    .single()
+                    .ok_or_else(|| anyhow!("Invalid funding timestamp {}", r.timestamp))?;
+                Ok(FundingRate {
+                    symbol: self.normalize_symbol(symbol),
+                    funding_rate: Decimal::from_str(&r.funding_rate)?,
+                    predicted_rate: Decimal::ZERO, // Not provided
+                    funding_time,
+                    next_funding_time: funding_time + chrono::Duration::hours(1),
+                    funding_interval: 1,
+                    funding_rate_cap_floor: Decimal::ZERO, // Not provided
+                })
+            })
+            .collect()
     }
 
     async fn get_open_interest(&self, symbol: &str) -> Result<OpenInterest> {

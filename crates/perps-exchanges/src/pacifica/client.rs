@@ -3,7 +3,7 @@ use crate::cache::SymbolsCache;
 use crate::pacifica::types::*;
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DurationRound, DateTime, TimeZone, Utc};
 use perps_core::types::*;
 use perps_core::{
     execute_with_retry, fetch_orderbooks_escalating, DeltaOrderbookAdapter, EscalationConfig,
@@ -169,6 +169,17 @@ impl PacificaClient {
 
     /// Helper method to make GET requests with rate limiting and retry
     async fn get<T: serde::de::DeserializeOwned>(&self, endpoint: &str) -> Result<T> {
+        self.get_response(endpoint)
+            .await?
+            .data
+            .ok_or_else(|| anyhow!("No data in response from {}", endpoint))
+    }
+
+    /// Like `get`, but keeps the paging fields that accompany the data
+    async fn get_response<T: serde::de::DeserializeOwned>(
+        &self,
+        endpoint: &str,
+    ) -> Result<PacificaResponse<T>> {
         let config = RetryConfig::default();
         let url = format!("{}{}", BASE_URL, endpoint);
         let http = self.http.clone();
@@ -209,9 +220,7 @@ impl PacificaClient {
                                 return Err(anyhow!("Pacifica API error: {} - {}", code, error));
                             }
 
-                            wrapper
-                                .data
-                                .ok_or_else(|| anyhow!("No data in response from {}", url))
+                            Ok(wrapper)
                         }
                     })
                     .await
@@ -562,8 +571,9 @@ impl IPerps for PacificaClient {
         let funding_rate = Decimal::from_str(&price.funding)?;
         let next_funding_rate = Decimal::from_str(&price.next_funding)?;
 
-        // Estimate next funding time (8 hours from now, standard for perpetuals)
-        let next_funding_time = Utc::now() + chrono::Duration::hours(8);
+        // Charged at the start of every hour
+        let next_funding_time =
+            Utc::now().duration_trunc(chrono::Duration::hours(1))? + chrono::Duration::hours(1);
 
         Ok(FundingRate {
             symbol: self.normalize_symbol(&symbol),
@@ -571,7 +581,7 @@ impl IPerps for PacificaClient {
             predicted_rate: next_funding_rate,
             funding_time: Utc.timestamp_millis_opt(price.timestamp).unwrap(),
             next_funding_time,
-            funding_interval: 8,                   // 8 hours (standard)
+            funding_interval: 1,
             funding_rate_cap_floor: Decimal::ZERO, // Not provided
         })
     }
@@ -579,16 +589,50 @@ impl IPerps for PacificaClient {
     async fn get_funding_rate_history(
         &self,
         symbol: &str,
-        _start_time: Option<DateTime<Utc>>,
-        _end_time: Option<DateTime<Utc>>,
-        _limit: Option<u32>,
+        start_time: Option<DateTime<Utc>>,
+        end_time: Option<DateTime<Utc>>,
+        limit: Option<u32>,
     ) -> Result<Vec<FundingRate>> {
-        // Pacifica has a funding rate history endpoint, but we need to verify params
-        // For now, return error indicating it needs implementation
-        Err(anyhow!(
-            "get_funding_rate_history for {} is not yet fully implemented for Pacifica (endpoint structure needs verification)",
-            symbol
-        ))
+        // The endpoint has no time filter, only pages from the newest entry backwards.
+        const PAGE_SIZE: usize = 200;
+        let exchange_symbol = self.parse_symbol(symbol);
+        let limit = limit.map_or(usize::MAX, |l| l as usize);
+        let start = start_time.unwrap_or_else(|| Utc::now() - chrono::Duration::days(7));
+
+        let mut rates = Vec::new();
+        let mut cursor = String::new();
+        loop {
+            let page: PacificaResponse<Vec<PacificaFundingRate>> = self
+                .get_response(&format!(
+                    "/funding_rate/history?symbol={exchange_symbol}&limit={PAGE_SIZE}{cursor}"
+                ))
+                .await?;
+            for entry in page.data.unwrap_or_default() {
+                let funding_time = Utc
+                    .timestamp_millis_opt(entry.created_at)
+                    .single()
+                    .ok_or_else(|| anyhow!("Invalid funding timestamp {}", entry.created_at))?;
+                if funding_time < start || rates.len() >= limit {
+                    return Ok(rates);
+                }
+                if end_time.is_some_and(|end| funding_time > end) {
+                    continue;
+                }
+                rates.push(FundingRate {
+                    symbol: self.normalize_symbol(&exchange_symbol),
+                    funding_rate: Decimal::from_str(&entry.funding_rate)?,
+                    predicted_rate: Decimal::from_str(&entry.next_funding_rate)?,
+                    funding_time,
+                    next_funding_time: funding_time + chrono::Duration::hours(1),
+                    funding_interval: 1,
+                    funding_rate_cap_floor: Decimal::ZERO, // Not provided
+                });
+            }
+            match page.next_cursor.filter(|_| page.has_more) {
+                Some(next) => cursor = format!("&cursor={next}"),
+                None => return Ok(rates),
+            }
+        }
     }
 
     async fn get_open_interest(&self, symbol: &str) -> Result<OpenInterest> {

@@ -14,6 +14,8 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 const INFO_URL: &str = "https://api.hyperliquid.xyz/info";
+/// Hyperliquid charges funding every hour on every market.
+const FUNDING_INTERVAL_HOURS: i32 = 1;
 
 /// A client for the Hyperliquid exchange.
 #[derive(Clone)]
@@ -436,7 +438,7 @@ impl IPerps for HyperliquidClient {
             predicted_rate: Decimal::ZERO, // Not available
             funding_time: Utc.timestamp_millis_opt(last_rate.time as i64).unwrap(),
             next_funding_time: Utc.timestamp_millis_opt(0).unwrap(), // Not available
-            funding_interval: 0,                                     // Not available
+            funding_interval: FUNDING_INTERVAL_HOURS,
             funding_rate_cap_floor: Decimal::ZERO,                   // Not available
         })
     }
@@ -462,7 +464,7 @@ impl IPerps for HyperliquidClient {
                     predicted_rate: Decimal::ZERO,
                     funding_time: Utc.timestamp_millis_opt(h.time as i64).unwrap(),
                     next_funding_time: Utc.timestamp_millis_opt(0).unwrap(),
-                    funding_interval: 0,
+                    funding_interval: FUNDING_INTERVAL_HOURS,
                     funding_rate_cap_floor: Decimal::ZERO,
                 })
             })

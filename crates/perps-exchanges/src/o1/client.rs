@@ -599,14 +599,42 @@ impl IPerps for O1Client {
     async fn get_funding_rate_history(
         &self,
         symbol: &str,
-        _start_time: Option<DateTime<Utc>>,
-        _end_time: Option<DateTime<Utc>>,
-        _limit: Option<u32>,
+        start_time: Option<DateTime<Utc>>,
+        end_time: Option<DateTime<Utc>>,
+        limit: Option<u32>,
     ) -> Result<Vec<FundingRate>> {
-        // Nord API does not support historical funding rate queries.
-        // Return the current funding rate as a single-element vector for compatibility.
-        let funding_rate = self.get_funding_rate(symbol).await?;
-        Ok(vec![funding_rate])
+        // The hourly market history carries the funding rate. It has no time filter, only pages
+        // from the newest entry backwards.
+        const PAGE_SIZE: usize = 100;
+        let market_id = self.resolve_market_id(symbol).await?;
+        let global_symbol = self.normalize_symbol(&self.parse_symbol(symbol));
+        let limit = limit.map_or(usize::MAX, |l| l as usize);
+        let start = start_time.unwrap_or_else(|| Utc::now() - chrono::Duration::days(7));
+
+        let mut rates = Vec::new();
+        let mut cursor = String::new();
+        loop {
+            let page: NordPageResult<NordMarketHistoryInfo> = self
+                .get_request(&format!(
+                    "/market/{market_id}/history/PT1H?pageSize={PAGE_SIZE}{cursor}"
+                ))
+                .await?;
+            for entry in &page.items {
+                let rate = nord_history_to_funding_rate(entry, global_symbol.clone())?;
+                if rate.funding_time < start || rates.len() >= limit {
+                    return Ok(rates);
+                }
+                if end_time.is_none_or(|end| rate.funding_time <= end) {
+                    rates.push(rate);
+                }
+            }
+            match page.next_start_inclusive {
+                Some(next) if !page.items.is_empty() => {
+                    cursor = format!("&startInclusive={next}")
+                }
+                _ => return Ok(rates),
+            }
+        }
     }
 
     async fn get_open_interest(&self, symbol: &str) -> Result<OpenInterest> {
@@ -617,34 +645,17 @@ impl IPerps for O1Client {
         nord_stats_to_open_interest(&stats, global_symbol)
     }
 
+    /// 01 publishes no candles. Its hourly market history has only the mark and index price at
+    /// one moment, without highs, lows or volume.
     async fn get_klines(
         &self,
-        symbol: &str,
-        interval: &str,
+        _symbol: &str,
+        _interval: &str,
         _start_time: Option<DateTime<Utc>>,
         _end_time: Option<DateTime<Utc>>,
-        limit: Option<u32>,
+        _limit: Option<u32>,
     ) -> Result<Vec<Kline>> {
-        // Nord only supports 1h klines via /market/{id}/history/PT1H
-        if interval != "1h" {
-            anyhow::bail!(
-                "Unsupported kline interval for 01: {}. Only \"1h\" is supported.",
-                interval
-            );
-        }
-
-        let market_id = self.resolve_market_id(symbol).await?;
-        let global_symbol = self.normalize_symbol(&self.parse_symbol(symbol));
-
-        let page_size = limit.unwrap_or(24);
-        let path = format!("/market/{}/history/PT1H?pageSize={}", market_id, page_size);
-        let page_result: NordPageResult<NordMarketHistoryInfo> = self.get_request(&path).await?;
-
-        page_result
-            .items
-            .iter()
-            .map(|h| nord_history_to_kline(h, global_symbol.clone()))
-            .collect()
+        anyhow::bail!("get_klines is not supported by 01: the exchange publishes no candles")
     }
 
     async fn get_recent_trades(&self, symbol: &str, limit: u32) -> Result<Vec<Trade>> {

@@ -3,6 +3,7 @@ pub mod common;
 pub mod db;
 pub mod export;
 pub mod funding;
+mod history;
 pub mod import;
 pub mod liq_dist;
 pub mod liquidity;

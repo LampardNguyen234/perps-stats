@@ -8,6 +8,7 @@ pub mod cache;
 pub mod edgex;
 pub mod extended;
 pub mod factory;
+pub mod funding;
 pub mod gravity;
 pub mod hibachi;
 pub mod hotstuff;

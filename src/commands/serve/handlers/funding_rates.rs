@@ -11,14 +11,38 @@ use crate::commands::serve::{
 };
 use perps_core::FundingRate;
 use perps_database::Repository;
+use rust_decimal::Decimal;
+use serde::Serialize;
+
+/// A funding rate with values that can be compared across exchanges, whose periods differ.
+#[derive(Serialize)]
+pub struct NormalizedFundingRate {
+    #[serde(flatten)]
+    rate: FundingRate,
+    /// Rate per hour, as a fraction
+    rate_1h: Decimal,
+    /// `rate_1h` over 365 days without compounding, as a fraction
+    apr: Decimal,
+}
+
+impl From<FundingRate> for NormalizedFundingRate {
+    fn from(rate: FundingRate) -> Self {
+        // The database rejects rates with a period of zero.
+        let rate_1h = rate.funding_rate / Decimal::from(rate.funding_interval);
+        Self {
+            rate,
+            rate_1h,
+            apr: rate_1h * Decimal::from(24 * 365),
+        }
+    }
+}
 
 /// GET /api/v1/funding-rates
 /// Get latest funding rate for a specific exchange/symbol
-#[allow(dead_code)]
 pub async fn get_latest_funding_rates(
     State(state): State<AppState>,
     Query(query): Query<TimeRangeQuery>,
-) -> Result<Json<DataResponse<Option<FundingRate>>>, AppError> {
+) -> Result<Json<DataResponse<Option<NormalizedFundingRate>>>, AppError> {
     let exchange = query
         .exchange
         .clone()
@@ -31,18 +55,17 @@ pub async fn get_latest_funding_rates(
         .map_err(|e| AppError::database(e.to_string()))?;
 
     Ok(Json(DataResponse {
-        data: funding_rate,
+        data: funding_rate.map(Into::into),
         timestamp: Utc::now(),
     }))
 }
 
 /// GET /api/v1/funding-rates/history
 /// Get historical funding rate data within a time range
-#[allow(dead_code)]
 pub async fn get_funding_rate_history(
     State(state): State<AppState>,
     Query(query): Query<TimeRangeQuery>,
-) -> Result<Json<PaginatedResponse<FundingRate>>, AppError> {
+) -> Result<Json<PaginatedResponse<NormalizedFundingRate>>, AppError> {
     let exchange = query
         .exchange
         .clone()
@@ -65,6 +88,6 @@ pub async fn get_funding_rate_history(
             offset: query.offset,
             count: funding_rates.len(),
         },
-        data: funding_rates,
+        data: funding_rates.into_iter().map(Into::into).collect(),
     }))
 }

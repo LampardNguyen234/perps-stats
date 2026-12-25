@@ -1,5 +1,8 @@
 use crate::aster::types::{BookTicker, Depth, ExchangeInfo, MarkPrice, Ticker24hr};
 use crate::cache::SymbolsCache;
+use crate::funding::{
+    set_intervals_from_gaps, FundingIntervals, HISTORY_OVERLAP, HISTORY_OVERLAP_ROWS,
+};
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, TimeZone, Utc};
@@ -44,6 +47,7 @@ pub struct AsterClient {
     symbols_cache: SymbolsCache,
     /// Rate limiter for API calls
     rate_limiter: Arc<RateLimiter>,
+    funding_intervals: Arc<FundingIntervals>,
     /// Cached book ticker data
     book_ticker_cache: Arc<RwLock<Option<BookTickerCache>>>,
     /// Optional stream manager for WebSocket orderbook streaming
@@ -83,6 +87,7 @@ impl AsterClient {
             http: reqwest::Client::new(),
             symbols_cache: SymbolsCache::new(),
             rate_limiter: Arc::new(RateLimiter::aster()),
+            funding_intervals: Arc::default(),
             book_ticker_cache: Arc::new(RwLock::new(None)),
             stream_manager: None,
         }
@@ -116,6 +121,7 @@ impl AsterClient {
             http: reqwest::Client::new(),
             symbols_cache: SymbolsCache::new(),
             rate_limiter: Arc::new(RateLimiter::aster()),
+            funding_intervals: Arc::default(),
             book_ticker_cache: Arc::new(RwLock::new(None)),
             stream_manager: Some(stream_manager),
         })
@@ -125,6 +131,13 @@ impl AsterClient {
     #[cfg(not(feature = "streaming"))]
     async fn try_init_streaming() -> Result<Self> {
         Err(anyhow!("Streaming feature not enabled"))
+    }
+
+    /// Hours between two settlements of `parsed_symbol`
+    async fn funding_interval(&self, parsed_symbol: &str) -> Result<i32> {
+        self.funding_intervals
+            .get(parsed_symbol, || self.get("/fapi/v1/fundingInfo"))
+            .await
     }
 
     /// Ensure the symbols cache is initialized
@@ -505,7 +518,7 @@ impl IPerps for AsterClient {
             funding_time: Utc.timestamp_millis_opt(rate.funding_time).unwrap(),
             predicted_rate: Decimal::ZERO,
             next_funding_time: Utc.timestamp_millis_opt(0).unwrap(), // Not available
-            funding_interval: 8, // Default 8 hours for perpetuals
+            funding_interval: self.funding_interval(&parsed_symbol).await?,
             funding_rate_cap_floor: Decimal::ZERO,
         })
     }
@@ -521,18 +534,21 @@ impl IPerps for AsterClient {
         let mut endpoint = format!("/fapi/v1/fundingRate?symbol={}", parsed_symbol);
 
         if let Some(start) = start_time {
+            let start = start - HISTORY_OVERLAP;
             endpoint.push_str(&format!("&startTime={}", start.timestamp_millis()));
         }
         if let Some(end) = end_time {
             endpoint.push_str(&format!("&endTime={}", end.timestamp_millis()));
         }
         if let Some(lim) = limit {
-            endpoint.push_str(&format!("&limit={}", lim.min(1000)));
+            let extra = start_time.map_or(0, |_| HISTORY_OVERLAP_ROWS);
+            endpoint.push_str(&format!("&limit={}", lim.saturating_add(extra).min(1000)));
         }
 
         let rates: Vec<crate::aster::types::FundingRate> = self.get(&endpoint).await?;
 
-        let funding_rates = rates
+        let current = self.funding_interval(&parsed_symbol).await?;
+        let mut funding_rates = rates
             .into_iter()
             .map(|r| {
                 Ok(FundingRate {
@@ -541,11 +557,19 @@ impl IPerps for AsterClient {
                     funding_time: Utc.timestamp_millis_opt(r.funding_time).unwrap(),
                     predicted_rate: Decimal::ZERO,
                     next_funding_time: Utc.timestamp_millis_opt(0).unwrap(),
-                    funding_interval: 8,
+                    funding_interval: current, // Corrected below
                     funding_rate_cap_floor: Decimal::ZERO,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
+
+        set_intervals_from_gaps(&mut funding_rates);
+        if let Some(start) = start_time {
+            funding_rates.retain(|r| r.funding_time >= start);
+        }
+        if let Some(lim) = limit {
+            funding_rates.truncate(lim as usize);
+        }
 
         Ok(funding_rates)
     }

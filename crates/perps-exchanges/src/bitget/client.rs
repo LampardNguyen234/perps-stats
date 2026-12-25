@@ -307,6 +307,14 @@ impl IPerps for BitgetClient {
             .map(|e| history_entry_to_funding_rate(e, global_symbol.clone()))
             .collect::<Result<Vec<_>>>()?;
 
+        // The endpoint does not say how long each period was.
+        let current = self.get_funding_rate(symbol).await?.funding_interval;
+        for rate in &mut rates {
+            rate.funding_interval = current;
+        }
+        crate::funding::set_intervals_from_gaps(&mut rates);
+        rates.reverse(); // Newest first, as the API returns them
+
         if let Some(start) = start_time {
             rates.retain(|r| r.funding_time >= start);
         }

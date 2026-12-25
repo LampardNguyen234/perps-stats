@@ -15,6 +15,8 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 const INFO_URL: &str = "https://api.hyperliquid.xyz/info";
+/// Hyperliquid charges funding every hour on every market.
+const FUNDING_INTERVAL_HOURS: i32 = 1;
 
 /// A client for the tradexyz exchange.
 /// tradexyz is an HIP-3 perpetuals DEX on Hyperliquid dedicated to equity/RWA trading.
@@ -451,7 +453,7 @@ impl IPerps for TradexyzClient {
             predicted_rate: Decimal::ZERO,
             funding_time: Utc.timestamp_millis_opt(last_rate.time as i64).unwrap(),
             next_funding_time: Utc.timestamp_millis_opt(0).unwrap(),
-            funding_interval: 0,
+            funding_interval: FUNDING_INTERVAL_HOURS,
             funding_rate_cap_floor: Decimal::ZERO,
         })
     }
@@ -484,7 +486,7 @@ impl IPerps for TradexyzClient {
                     predicted_rate: Decimal::ZERO,
                     funding_time: Utc.timestamp_millis_opt(h.time as i64).unwrap(),
                     next_funding_time: Utc.timestamp_millis_opt(0).unwrap(),
-                    funding_interval: 0,
+                    funding_interval: FUNDING_INTERVAL_HOURS,
                     funding_rate_cap_floor: Decimal::ZERO,
                 })
             })

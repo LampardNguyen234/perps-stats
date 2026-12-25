@@ -252,30 +252,23 @@ pub fn nord_stats_to_market_stats(stats: &NordMarketStats, symbol: String) -> Re
     })
 }
 
-/// Convert a `NordMarketHistoryInfo` hourly snapshot into a perps_core `Kline`.
-///
-/// Note: The Nord history endpoint returns hourly market snapshots (index/mark price,
-/// funding data), NOT traditional OHLCV candles. We map `mark_price` as the price
-/// fields and set volume to zero since it's not available per-hour.
-pub fn nord_history_to_kline(h: &NordMarketHistoryInfo, symbol: String) -> Result<Kline> {
-    let open_time: DateTime<Utc> = DateTime::parse_from_rfc3339(&h.time)
-        .map(|dt| dt.with_timezone(&Utc))
-        .map_err(|e| anyhow!("failed to parse kline time '{}': {}", h.time, e))?;
+/// Convert an hourly market history entry into the funding rate charged at that time.
+pub fn nord_history_to_funding_rate(
+    h: &NordMarketHistoryInfo,
+    symbol: String,
+) -> Result<FundingRate> {
+    let funding_time = DateTime::parse_from_rfc3339(&h.time)
+        .map_err(|e| anyhow!("failed to parse funding time '{}': {}", h.time, e))?
+        .with_timezone(&Utc);
 
-    let close_time = open_time + Duration::hours(1);
-    let price = f64_to_decimal(h.mark_price);
-
-    Ok(Kline {
+    Ok(FundingRate {
         symbol,
-        interval: "1h".to_string(),
-        open_time,
-        close_time,
-        open: price,
-        high: price,
-        low: price,
-        close: price,
-        volume: Decimal::ZERO,
-        turnover: Decimal::ZERO,
+        funding_rate: f64_to_decimal(h.funding_rate),
+        predicted_rate: Decimal::ZERO, // Not provided
+        funding_time,
+        next_funding_time: funding_time + Duration::hours(1),
+        funding_interval: 1,
+        funding_rate_cap_floor: Decimal::ZERO,
     })
 }
 
@@ -543,7 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn test_nord_history_to_kline() {
+    fn test_nord_history_to_funding_rate() {
         let h = NordMarketHistoryInfo {
             market_id: 0,
             time: "2026-03-10T10:00:00Z".to_string(),
@@ -554,16 +547,10 @@ mod tests {
             mark_price: 100500.0,
         };
 
-        let kline = nord_history_to_kline(&h, "BTC".to_string()).unwrap();
-        assert_eq!(kline.symbol, "BTC");
-        assert_eq!(kline.interval, "1h");
-        // mark_price is used as the price for all OHLC fields
-        assert_eq!(kline.open, f64_to_decimal(100500.0));
-        assert_eq!(kline.close, f64_to_decimal(100500.0));
-        assert_eq!(kline.volume, Decimal::ZERO);
-        assert_eq!(kline.turnover, Decimal::ZERO);
-        // close_time should be 1 hour after open_time
-        assert_eq!(kline.close_time - kline.open_time, Duration::hours(1));
+        let rate = nord_history_to_funding_rate(&h, "BTC".to_string()).unwrap();
+        assert_eq!(rate.funding_rate, f64_to_decimal(0.0001));
+        assert_eq!(rate.funding_interval, 1);
+        assert_eq!(rate.funding_time.to_rfc3339(), "2026-03-10T10:00:00+00:00");
     }
 
     #[test]

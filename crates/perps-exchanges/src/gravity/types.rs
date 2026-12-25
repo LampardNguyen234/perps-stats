@@ -88,10 +88,11 @@ pub struct GravityOrderbook {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GravityFundingRate {
     pub instrument: String,
-    pub funding_rate: String, // Percentage points (e.g., "0.0001" = 0.01%)
+    pub funding_rate: String, // Percent for one funding period ("0.01" = 0.01%)
     pub funding_time: String, // Unix nanoseconds as string
     pub mark_price: String,   // 9 decimals
-    pub funding_rate_8_h_avg: Option<String>,
+    pub funding_rate_8_h_avg: Option<String>, // Percent
+    pub funding_interval_hours: i32,
 }
 
 /// Gravity kline/candlestick response from `/full/v1/kline`

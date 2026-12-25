@@ -13,7 +13,6 @@ use perps_database::Repository;
 
 /// GET /api/v1/klines
 /// Get OHLCV candlestick data
-#[allow(dead_code)]
 pub async fn get_klines(
     State(state): State<AppState>,
     Query(query): Query<KlineQuery>,

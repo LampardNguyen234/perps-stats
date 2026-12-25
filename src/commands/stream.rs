@@ -1,4 +1,7 @@
+use super::backfill::get_interval_duration_ms;
+use super::history::is_closed;
 use anyhow::Result;
+use chrono::Utc;
 use clap::Args;
 use futures::StreamExt;
 use perps_core::streaming::*;
@@ -89,6 +92,12 @@ pub async fn execute(args: StreamArgs) -> Result<()> {
     if data_types.is_empty() {
         anyhow::bail!("No valid data types specified");
     }
+
+    let kline_length = args
+        .klines_interval
+        .as_deref()
+        .map(|interval| get_interval_duration_ms(interval).map(chrono::Duration::milliseconds))
+        .transpose()?;
 
     // Validate klines interval if klines are requested
     if data_types.contains(&StreamDataType::Kline) && args.klines_interval.is_none() {
@@ -417,7 +426,10 @@ pub async fn execute(args: StreamArgs) -> Result<()> {
                     StreamEvent::Kline(kline) => {
                         tracing::debug!("Received kline: {} (interval: {}, open: {}, close: {})",
                             kline.symbol, kline.interval, kline.open, kline.close);
-                        kline_buffer.push(kline);
+                        // Updates of the candle in progress are only logged
+                        if kline_length.is_some_and(|length| is_closed(&kline, length, Utc::now())) {
+                            kline_buffer.push(kline);
+                        }
 
                         // Flush kline buffer when batch size reached
                         if kline_buffer.len() >= args.batch_size {

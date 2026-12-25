@@ -63,6 +63,8 @@ services:
     volumes:
       - ./symbols.txt:/app/symbols.txt:ro
       - ./exchanges.txt:/app/exchanges.txt:ro
+      - ./symbol_aliases.toml:/app/symbol_aliases.toml:ro
+      - ./spot_symbols.txt:/app/spot_symbols.txt:ro
     depends_on:
       postgres:
         condition: service_healthy

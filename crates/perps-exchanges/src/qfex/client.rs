@@ -329,7 +329,7 @@ impl IPerps for QfexClient {
 
     /// Fetch historical funding rates from `GET /funding/{symbol}`.
     ///
-    /// Uses an 8-hour interval by default (`intervalMinutes=480`).
+    /// Uses hourly windows (`intervalMinutes=60`), the period in which QFEX charges funding.
     /// Results are sorted by `funding_time` descending and truncated to `limit` if provided.
     async fn get_funding_rate_history(
         &self,
@@ -344,8 +344,9 @@ impl IPerps for QfexClient {
         let path = format!("/funding/{}", qfex_sym);
 
         // Build owned strings before constructing the query slice to avoid dangling refs.
-        let interval_minutes = "480".to_string();
-        let from_iso = start_time.map(|t| t.to_rfc3339());
+        let interval_minutes = "60".to_string();
+        // The API selects windows by their start, but a rate is settled at the end of its window.
+        let from_iso = start_time.map(|t| (t - chrono::Duration::hours(1)).to_rfc3339());
         let to_iso = end_time.map(|t| t.to_rfc3339());
 
         let mut query: Vec<(&str, &str)> = vec![("intervalMinutes", &interval_minutes)];
@@ -364,6 +365,7 @@ impl IPerps for QfexClient {
         let normalized_sym = self.normalize_symbol(&qfex_sym);
         let mut rates: Vec<FundingRate> = resp
             .data
+            .unwrap_or_default()
             .iter()
             .filter_map(|p| match funding_point_to_funding_rate(p, &qfex_sym) {
                 Ok(mut r) => {
@@ -376,6 +378,10 @@ impl IPerps for QfexClient {
                 }
             })
             .collect();
+
+        // The current window is still changing.
+        let now = Utc::now();
+        rates.retain(|r| r.funding_time <= now && start_time.is_none_or(|t| r.funding_time >= t));
 
         // Most-recent first.
         rates.sort_by(|a, b| b.funding_time.cmp(&a.funding_time));

@@ -1,4 +1,5 @@
 use crate::cache::SymbolsCache;
+use crate::nado::conversions::{candlestick_to_kline, kline_granularity};
 use crate::nado::types::*;
 use crate::nado::ws_client::NadoWsClient;
 use crate::nado::{GATEWAY_QUERY_URL, GATEWAY_URL};
@@ -23,6 +24,8 @@ use tracing;
 const EXCLUDED_MARKETS: &[&str] = &["SNDK-PERP_USDT0"];
 
 const ARCHIVE_URL: &str = "https://archive.prod.nado.xyz/v2";
+/// Candles exist only in the v1 archive API, which takes JSON queries by POST.
+const ARCHIVE_QUERY_URL: &str = "https://archive.prod.nado.xyz/v1";
 
 #[derive(Clone)]
 pub struct NadoClient {
@@ -106,23 +109,31 @@ impl NadoClient {
 
     /// Helper method to make rate-limited GET requests with retry
     async fn get<T: serde::de::DeserializeOwned>(&self, url: &str) -> Result<T> {
+        self.send(self.client.get(url)).await
+    }
+
+    /// Send a rate-limited request with retry
+    async fn send<T: serde::de::DeserializeOwned>(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> Result<T> {
         let config = RetryConfig::default();
-        let url = url.to_string();
-        let client = self.client.clone();
         let rate_limiter = self.rate_limiter.clone();
 
         execute_with_retry(&config, || {
-            let url = url.clone();
-            let client = client.clone();
+            let request = request.try_clone();
             let rate_limiter = rate_limiter.clone();
             async move {
                 rate_limiter
                     .execute(|| {
-                        let url = url.clone();
-                        let client = client.clone();
+                        // Only streaming bodies cannot be cloned.
+                        let request = request
+                            .as_ref()
+                            .and_then(|r| r.try_clone())
+                            .expect("request body is not a stream");
                         async move {
-                            tracing::trace!("Requesting: {}", url);
-                            let response = client.get(&url).send().await?;
+                            tracing::trace!("Requesting: {:?}", request);
+                            let response = request.send().await?;
 
                             // Check HTTP status first
                             if !response.status().is_success() {
@@ -391,14 +402,45 @@ impl IPerps for NadoClient {
 
     async fn get_klines(
         &self,
-        _symbol: &str,
-        _interval: &str,
-        _start_time: Option<DateTime<Utc>>,
-        _end_time: Option<DateTime<Utc>>,
-        _limit: Option<u32>,
+        symbol: &str,
+        interval: &str,
+        start_time: Option<DateTime<Utc>>,
+        end_time: Option<DateTime<Utc>>,
+        limit: Option<u32>,
     ) -> Result<Vec<Kline>> {
-        // Not supported by Nano API yet
-        Err(anyhow!("get_klines is not supported by Nano exchange"))
+        const MAX_CANDLES: i64 = 1000;
+        let granularity = kline_granularity(interval)?;
+        let ticker_id = self.parse_symbol(symbol);
+        let product_id = self.product_id_for(&ticker_id).await?;
+
+        // The API returns the newest `limit` candles up to `max_time`, so ask for as many as fit
+        // between start and end.
+        let end = end_time.unwrap_or_else(Utc::now).timestamp();
+        let mut count = limit.map_or(MAX_CANDLES, i64::from).min(MAX_CANDLES);
+        if let Some(start) = start_time {
+            count = count.min((end - start.timestamp()).max(0) / granularity + 1);
+        }
+        let query = serde_json::json!({ "candlesticks": {
+            "product_id": product_id,
+            "granularity": granularity,
+            "max_time": end,
+            "limit": count,
+        }});
+        let response: CandlesticksResponse = self
+            .send(self.client.post(ARCHIVE_QUERY_URL).json(&query))
+            .await?;
+
+        let global_symbol = self.normalize_symbol(&ticker_id);
+        let mut klines = response
+            .candlesticks
+            .iter()
+            .map(|c| candlestick_to_kline(c, &global_symbol, interval))
+            .collect::<Result<Vec<_>>>()?;
+        if let Some(start) = start_time {
+            klines.retain(|k| k.open_time >= start);
+        }
+        klines.reverse(); // Oldest first
+        Ok(klines)
     }
 
     async fn get_recent_trades(&self, _symbol: &str, _limit: u32) -> Result<Vec<Trade>> {

@@ -1771,6 +1771,8 @@ mod tests {
             ask_20bps: Decimal::from_str("5000").unwrap(),
             ask_50bps: Decimal::from_str("6000").unwrap(),
             ask_100bps: Decimal::from_str("7000").unwrap(),
+            max_bid_bps: None,
+            max_ask_bps: None,
         }
     }
 

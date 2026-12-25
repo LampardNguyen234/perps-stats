@@ -1,6 +1,7 @@
 use super::conversions::*;
 use super::types::*;
 use super::ws_client::GravityWsClient;
+use crate::funding::{set_intervals_from_gaps, HISTORY_OVERLAP, HISTORY_OVERLAP_ROWS};
 use crate::cache::SymbolsCache;
 use anyhow::Result;
 use async_trait::async_trait;
@@ -255,29 +256,27 @@ impl GravityClient {
         })
     }
 
-    /// Fetch klines from Gravity API
-    async fn fetch_klines(
+    /// Fetch one page of a time-ranged endpoint, newest entries first
+    async fn fetch_range<T: serde::de::DeserializeOwned>(
         &self,
-        gravity_symbol: &str,
-        interval: &str,
+        endpoint: &str,
+        mut body: serde_json::Value,
+        start_time: Option<DateTime<Utc>>,
+        end_time: Option<DateTime<Utc>>,
         limit: Option<u32>,
-    ) -> Result<Vec<GravityKline>> {
-        let body = if let Some(lim) = limit {
-            json!({
-                "instrument": gravity_symbol,
-                "interval": interval,
-                "limit": lim
-            })
-        } else {
-            json!({
-                "instrument": gravity_symbol,
-                "interval": interval
-            })
-        };
-        let response: GravityApiResponse<Vec<GravityKline>> = self.post("kline", body).await?;
+    ) -> Result<Vec<T>> {
+        for (key, time) in [("start_time", start_time), ("end_time", end_time)] {
+            if let Some(time) = time {
+                body[key] = json!((time.timestamp_millis() as i128 * 1_000_000).to_string());
+            }
+        }
+        if let Some(limit) = limit {
+            body["limit"] = json!(limit.min(1000)); // API maximum
+        }
+        let response: GravityApiResponse<Vec<T>> = self.post(endpoint, body).await?;
         response
             .result
-            .ok_or_else(|| anyhow::anyhow!("No result in klines response for {}", gravity_symbol))
+            .ok_or_else(|| anyhow::anyhow!("No result in {} response", endpoint))
     }
 
     /// Fetch trades from Gravity API
@@ -430,15 +429,37 @@ impl IPerps for GravityClient {
     async fn get_funding_rate_history(
         &self,
         symbol: &str,
-        _start_time: Option<DateTime<Utc>>,
-        _end_time: Option<DateTime<Utc>>,
-        _limit: Option<u32>,
+        start_time: Option<DateTime<Utc>>,
+        end_time: Option<DateTime<Utc>>,
+        limit: Option<u32>,
     ) -> Result<Vec<FundingRate>> {
-        // Note: Gravity API doesn't support historical funding rate queries via standard endpoint.
-        // This returns the current funding rate as a single-element vector for compatibility.
-        // For full history, would need specialized endpoint or database query.
-        let funding_rate = self.get_funding_rate(symbol).await?;
-        Ok(vec![funding_rate])
+        let body = json!({ "instrument": self.parse_symbol(symbol) });
+        let rates: Vec<GravityFundingRate> = self
+            .fetch_range(
+                "funding",
+                body,
+                start_time.map(|t| t - HISTORY_OVERLAP),
+                end_time,
+                limit.map(|l| l.saturating_add(HISTORY_OVERLAP_ROWS)),
+            )
+            .await?;
+
+        let normalized = self.normalize_symbol(symbol);
+        let mut rates = rates
+            .into_iter()
+            .map(|r| gravity_funding_rate_to_funding_rate(r, normalized.clone()))
+            .collect::<Result<Vec<_>>>()?;
+        // The declared interval is wrong for periods cut short by a change: around a dividend,
+        // equities also settle at the moment of the change, e.g. at 16:00, 20:30 and 21:00.
+        set_intervals_from_gaps(&mut rates);
+        rates.reverse(); // Newest first, as the API returns them
+        if let Some(start) = start_time {
+            rates.retain(|r| r.funding_time >= start);
+        }
+        if let Some(lim) = limit {
+            rates.truncate(lim as usize);
+        }
+        Ok(rates)
     }
 
     async fn get_open_interest(&self, symbol: &str) -> Result<OpenInterest> {
@@ -451,27 +472,23 @@ impl IPerps for GravityClient {
         &self,
         symbol: &str,
         interval: &str,
-        _start_time: Option<DateTime<Utc>>,
-        _end_time: Option<DateTime<Utc>>,
+        start_time: Option<DateTime<Utc>>,
+        end_time: Option<DateTime<Utc>>,
         limit: Option<u32>,
     ) -> Result<Vec<Kline>> {
-        // Validate interval is supported
-        let supported_intervals = ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w"];
-        if !supported_intervals.contains(&interval) {
-            anyhow::bail!(
-                "Unsupported kline interval: {}. Supported: {:?}",
-                interval,
-                supported_intervals
-            );
-        }
-
-        let gravity_symbol = self.parse_symbol(symbol);
-        let gravity_klines = self.fetch_klines(&gravity_symbol, interval, limit).await?;
+        let body = json!({
+            "instrument": self.parse_symbol(symbol),
+            "interval": gravity_kline_interval(interval)?,
+            "type": "TRADE",
+        });
+        let klines: Vec<GravityKline> = self
+            .fetch_range("kline", body, start_time, end_time, limit)
+            .await?;
 
         let normalized = self.normalize_symbol(symbol);
-        gravity_klines
+        klines
             .into_iter()
-            .map(|gk| gravity_kline_to_kline(gk, normalized.clone()))
+            .map(|gk| gravity_kline_to_kline(gk, normalized.clone(), interval))
             .collect()
     }
 
@@ -675,16 +692,18 @@ mod tests {
     fn test_gravity_funding_rate_conversion() {
         let gravity_fr = GravityFundingRate {
             instrument: "BTC_USDT_Perp".to_string(),
-            funding_rate: "0.0001".to_string(),
+            funding_rate: "0.01".to_string(),
             funding_time: "1702641000000000000".to_string(),
             mark_price: "50000000000000".to_string(),
-            funding_rate_8_h_avg: Some("0.00008".to_string()),
+            funding_rate_8_h_avg: Some("0.008".to_string()),
+            funding_interval_hours: 4,
         };
 
         let result = gravity_funding_rate_to_funding_rate(gravity_fr, "BTC".to_string()).unwrap();
         assert_eq!(result.symbol, "BTC");
         assert_eq!(result.funding_rate, Decimal::from_str("0.0001").unwrap());
         assert_eq!(result.predicted_rate, Decimal::from_str("0.00008").unwrap());
+        assert_eq!(result.funding_interval, 4);
     }
 
     #[test]
@@ -702,9 +721,9 @@ mod tests {
             instrument: "BTC_USDT_Perp".to_string(),
         };
 
-        let result = gravity_kline_to_kline(gravity_kline, "BTC".to_string()).unwrap();
+        let result = gravity_kline_to_kline(gravity_kline, "BTC".to_string(), "5m").unwrap();
         assert_eq!(result.symbol, "BTC");
-        assert_eq!(result.interval, "1m");
+        assert_eq!(result.interval, "5m");
         assert_eq!(result.close, Decimal::from_str("50500000000000").unwrap());
         assert_eq!(result.volume, Decimal::from_str("100").unwrap());
     }
@@ -769,17 +788,5 @@ mod tests {
         assert_eq!(result.open_interest, Decimal::from_str("50000").unwrap());
         // open_value = open_interest * mark_price = 50000 * 45000
         assert_eq!(result.open_value, Decimal::from_str("2250000000").unwrap());
-    }
-
-    #[test]
-    fn test_supported_kline_intervals() {
-        let _client = GravityClient::new();
-        let supported = vec!["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w"];
-
-        // This is a compile-time check that the intervals are hardcoded correctly
-        // In actual tests, we'd mock the API responses
-        for interval in supported {
-            assert!(!interval.is_empty());
-        }
     }
 }

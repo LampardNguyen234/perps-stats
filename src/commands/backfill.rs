@@ -12,6 +12,7 @@ use tokio::sync::Mutex;
 use tokio::time::sleep;
 
 use super::common::get_supported_exchanges;
+use super::history::{after_settlement, is_closed};
 
 #[derive(Args)]
 pub struct BackfillArgs {
@@ -59,7 +60,7 @@ fn parse_date(date_str: &str) -> Result<DateTime<Utc>> {
 }
 
 /// Get interval duration in milliseconds for API pagination
-fn get_interval_duration_ms(interval: &str) -> Result<i64> {
+pub(super) fn get_interval_duration_ms(interval: &str) -> Result<i64> {
     let duration = match interval {
         "1m" => 60_000,
         "3m" => 180_000,
@@ -1049,7 +1050,8 @@ async fn backfill_klines(
                         let latest_kline_time = klines.iter().map(|k| k.open_time).max().unwrap();
 
                         // Add to buffer
-                        buffer.extend(klines);
+                        let (length, now) = (Duration::milliseconds(interval_ms), Utc::now());
+                        buffer.extend(klines.into_iter().filter(|k| is_closed(k, length, now)));
 
                         // Store when buffer is full
                         if buffer.len() >= batch_size {
@@ -1447,7 +1449,7 @@ async fn backfill_funding_rates(
                         "Found existing data up to {}, resuming from there",
                         latest_rate.funding_time
                     );
-                    latest_rate.funding_time + Duration::hours(8)
+                    after_settlement(latest_rate.funding_time)
                 }
                 _ => start_date,
             }

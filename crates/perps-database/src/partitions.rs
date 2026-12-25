@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
-use chrono::{NaiveDate, Utc};
+use chrono::{Datelike, Months, NaiveDate, Utc};
 use sqlx::PgPool;
 
-/// Tables that support daily partitioning
+/// Partitioned tables. One partition per day, except for `MONTHLY_TABLES`.
 const PARTITIONED_TABLES: &[&str] = &[
     "tickers",
     "orderbooks",
@@ -13,7 +13,23 @@ const PARTITIONED_TABLES: &[&str] = &[
     "slippage",
 ];
 
-/// Create daily partitions for the next N days
+/// Tables with one partition per month: they hold little data per day, but a long history. Queries
+/// without a time limit lock every partition, so there must not be hundreds of them.
+const MONTHLY_TABLES: &[&str] = &["klines", "funding_rates"];
+
+/// Name, first day and end (exclusive) of the partition of `table` that contains `date`
+fn partition_of(table: &str, date: NaiveDate) -> (String, NaiveDate, NaiveDate) {
+    if MONTHLY_TABLES.contains(&table) {
+        let start = date.with_day(1).expect("every month has a first day");
+        let name = format!("{}_{}", table, start.format("%Y_%m"));
+        (name, start, start + Months::new(1))
+    } else {
+        let name = format!("{}_{}", table, date.format("%Y_%m_%d"));
+        (name, date, date + chrono::Duration::days(1))
+    }
+}
+
+/// Create the partitions for the next N days
 pub async fn create_partitions(pool: &PgPool, days: i32) -> Result<()> {
     tracing::info!("Creating partitions for the next {} days", days);
 
@@ -30,7 +46,7 @@ pub async fn create_partitions(pool: &PgPool, days: i32) -> Result<()> {
     Ok(())
 }
 
-/// Create daily partitions for a date range (inclusive).
+/// Create the partitions for a date range (inclusive).
 /// Safe to call concurrently — uses IF NOT EXISTS and existence checks.
 pub async fn create_partitions_for_range(
     pool: &PgPool,
@@ -59,18 +75,31 @@ pub async fn create_partitions_for_range(
     Ok(())
 }
 
-/// Create a partition for a specific table and date.
+/// Create the partitions of klines and funding rates for a date range (inclusive), whose history
+/// reaches back much further than that of the other tables.
+pub async fn create_history_partitions(
+    pool: &PgPool,
+    start_date: NaiveDate,
+    end_date: NaiveDate,
+) -> Result<()> {
+    for table in MONTHLY_TABLES {
+        let mut date = start_date;
+        while date <= end_date {
+            create_partition_for_date(pool, table, date).await?;
+            (_, _, date) = partition_of(table, date);
+        }
+    }
+    Ok(())
+}
+
+/// Create the partition of a table that contains a date.
 ///
 /// If the default partition contains rows in this date range, they are evacuated
 /// first. PostgreSQL rejects CREATE PARTITION when the default partition has rows
 /// that would belong to the new partition — this happens when data was ingested
 /// before the partition existed (e.g. service restart with a new exchange/symbol).
 pub async fn create_partition_for_date(pool: &PgPool, table: &str, date: NaiveDate) -> Result<()> {
-    let partition_name = format!("{}_{}", table, date.format("%Y_%m_%d"));
-    let start_date = date.format("%Y-%m-%d").to_string();
-    let end_date = (date + chrono::Duration::days(1))
-        .format("%Y-%m-%d")
-        .to_string();
+    let (partition_name, start_date, end_date) = partition_of(table, date);
 
     // Check if partition already exists
     let exists: bool = sqlx::query_scalar(
@@ -98,7 +127,7 @@ pub async fn create_partition_for_date(pool: &PgPool, table: &str, date: NaiveDa
     // typed NaiveDate — no user-controlled input reaches these strings.
     let default_table = format!("{}_default", table);
     // Temp table name is unique per (table, date) so concurrent calls don't collide.
-    let temp_table = format!("evac_{}_{}", table, date.format("%Y_%m_%d"));
+    let temp_table = format!("evac_{}", partition_name);
 
     let mut tx = pool.begin().await.context("Failed to begin transaction")?;
 
@@ -137,9 +166,20 @@ pub async fn create_partition_for_date(pool: &PgPool, table: &str, date: NaiveDa
     .await
     .with_context(|| format!("Failed to create partition {}", partition_name))?;
 
+    // Generated columns (funding_rates.rate_1h) cannot be inserted, so name the others.
+    let columns: String = sqlx::query_scalar(
+        "SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum)
+         FROM pg_attribute
+         WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped AND attgenerated = ''",
+    )
+    .bind(table)
+    .fetch_one(&mut *tx)
+    .await
+    .context("Failed to list table columns")?;
+
     // Re-route evacuated rows into the parent table; they now land in the new partition.
     let reinserted: u64 = sqlx::query(&format!(
-        "INSERT INTO {table} SELECT * FROM {temp}",
+        "INSERT INTO {table} ({columns}) SELECT {columns} FROM {temp}",
         table = table,
         temp = temp_table,
     ))
@@ -205,11 +245,17 @@ async fn drop_partitions_before_date(
     let mut dropped = 0;
 
     for partition_name in partitions {
-        // Extract date from partition name (format: tablename_YYYY_MM_DD)
+        // Extract date from partition name (format: tablename_YYYY_MM_DD, or tablename_YYYY_MM)
         if let Some(date_part) = partition_name.strip_prefix(&format!("{}_", table)) {
-            // Parse date from YYYY_MM_DD format
-            if let Ok(partition_date) = NaiveDate::parse_from_str(date_part, "%Y_%m_%d") {
-                if partition_date < cutoff_date {
+            let first_day = if MONTHLY_TABLES.contains(&table) {
+                format!("{date_part}_01")
+            } else {
+                date_part.to_string()
+            };
+            if let Ok(first_day) = NaiveDate::parse_from_str(&first_day, "%Y_%m_%d") {
+                // Drop only what is entirely older
+                let (_, _, end) = partition_of(table, first_day);
+                if end <= cutoff_date {
                     let drop_sql = format!("DROP TABLE IF EXISTS {}", partition_name);
                     sqlx::query(&drop_sql)
                         .execute(pool)
@@ -254,4 +300,29 @@ pub struct PartitionInfo {
     pub parent_table: String,
     pub partition_name: String,
     pub size: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    #[test]
+    fn klines_are_partitioned_by_month_and_tickers_by_day() {
+        assert_eq!(
+            partition_of("klines", day(2026, 12, 25)),
+            ("klines_2026_12".into(), day(2026, 12, 1), day(2027, 1, 1))
+        );
+        assert_eq!(
+            partition_of("tickers", day(2026, 12, 31)),
+            (
+                "tickers_2026_12_31".into(),
+                day(2026, 12, 31),
+                day(2027, 1, 1)
+            )
+        );
+    }
 }

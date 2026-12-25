@@ -1,12 +1,13 @@
 use anyhow::{Context, Result};
 use chrono::{TimeZone, Utc};
 use perps_core::{
+    Kline,
     FundingRate, Market, MarketStats, OpenInterest, Orderbook, OrderbookLevel, Ticker,
 };
 use rust_decimal::prelude::FromPrimitive;
 use rust_decimal::Decimal;
 
-use super::types::{ContractData, MarketLiquidityData, Pair, TickerData};
+use super::types::{Candlestick, ContractData, MarketLiquidityData, Pair, TickerData};
 
 /// Convert Nado Pair to core Market
 pub fn pair_to_market(pair: &Pair) -> Result<Market> {
@@ -200,6 +201,43 @@ pub fn market_liquidity_to_orderbook(
         },
         sequence,
     ))
+}
+
+/// Candle length in seconds, for the lengths the archive has data for.
+pub fn kline_granularity(interval: &str) -> Result<i64> {
+    Ok(match interval {
+        "1m" => 60,
+        "5m" => 300,
+        "15m" => 900,
+        "30m" => 1800,
+        "1h" => 3600,
+        "2h" => 7200,
+        "4h" => 14400,
+        "1d" => 86400,
+        "1w" => 604800,
+        other => anyhow::bail!(
+            "Nado does not support kline interval {other} (supported: 1m, 5m, 15m, 30m, 1h, 2h, 4h, 1d, 1w)"
+        ),
+    })
+}
+
+pub fn candlestick_to_kline(c: &Candlestick, symbol: &str, interval: &str) -> Result<Kline> {
+    let open_time = Utc
+        .timestamp_opt(c.timestamp.parse()?, 0)
+        .single()
+        .context("invalid candle timestamp")?;
+    Ok(Kline {
+        symbol: symbol.to_string(),
+        interval: interval.to_string(),
+        open_time,
+        close_time: open_time + chrono::Duration::seconds(c.granularity),
+        open: x18_decimal(&c.open_x18)?,
+        high: x18_decimal(&c.high_x18)?,
+        low: x18_decimal(&c.low_x18)?,
+        close: x18_decimal(&c.close_x18)?,
+        volume: x18_decimal(&c.volume)?,
+        turnover: Decimal::ZERO, // Not provided
+    })
 }
 
 /// Convert ContractData to FundingRate

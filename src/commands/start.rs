@@ -18,6 +18,10 @@ use tokio::sync::{Mutex, RwLock};
 use tokio::time::{interval, Duration};
 
 use super::common::get_supported_exchanges;
+use super::history;
+
+/// Days of partitions kept ready ahead of time
+const PARTITION_DAYS_AHEAD: i32 = 7;
 
 #[derive(Args)]
 pub struct StartArgs {
@@ -37,16 +41,12 @@ pub struct StartArgs {
     #[arg(long, default_value = "100")]
     pub batch_size: usize,
 
-    /// Klines fetch interval in seconds
-    #[arg(long, default_value = "60")]
-    pub klines_interval: u64,
-
     /// Report generation interval in seconds (applies to both liquidity depth and ticker reports)
     #[arg(long, default_value = "60")]
     pub report_interval: u64,
 
-    /// Klines intervals/timeframes for fetching (comma-separated, e.g., 5m,15m,1h). Defaults to 5m,15m,1h
-    #[arg(long, value_delimiter = ',')]
+    /// Kline timeframes to collect (comma-separated)
+    #[arg(long, value_delimiter = ',', default_value = "5m,1h")]
     pub klines_timeframes: Vec<String>,
 
     /// Maximum number of reconnection attempts (0 = unlimited)
@@ -61,7 +61,8 @@ pub struct StartArgs {
     #[arg(long, default_value = "300")]
     pub max_reconnect_delay_seconds: u64,
 
-    /// Enable backfilling of historical klines data on startup
+    /// Also load older klines and funding rates in the background: one year, or as far back as the
+    /// exchange has them. Without this, only the last 7 days are loaded
     #[arg(long, default_value = "false")]
     pub enable_backfill: bool,
 
@@ -576,484 +577,6 @@ async fn spawn_streaming_task(
     }))
 }
 
-/// Spawn klines fetching task for a specific exchange
-async fn spawn_klines_task(
-    exchange: String,
-    symbols: Vec<String>,
-    klines_interval: u64,
-    klines_timeframe: String,
-    repository: Arc<Mutex<PostgresRepository>>,
-    shutdown: Arc<AtomicBool>,
-) -> Result<tokio::task::JoinHandle<Result<()>>> {
-    Ok(tokio::spawn(async move {
-        tracing::info!(
-            "Starting klines fetching task for exchange: {} (interval: {}s, timeframe: {})",
-            exchange,
-            klines_interval,
-            klines_timeframe
-        );
-
-        let client = factory::get_exchange(&exchange).await?;
-
-        // Perform initial historical backfill for each symbol (if no data exists)
-        tracing::info!(
-            "Checking for existing klines data for {} symbols on {}",
-            symbols.len(),
-            exchange
-        );
-        for symbol in &symbols {
-            if shutdown.load(Ordering::Relaxed) {
-                tracing::info!("Shutdown signal received during initial backfill check");
-                return Ok(());
-            }
-
-            let repo = repository.lock().await;
-
-            // Check if we have any klines for this symbol/exchange/interval
-            let latest_kline = repo
-                .get_latest_kline(&exchange, symbol, &klines_timeframe)
-                .await?;
-            drop(repo); // Release lock before long operation
-
-            match latest_kline {
-                None => {
-                    // No data exists - fetch from earliest available until now
-                    tracing::info!(
-                        "No existing klines for {}/{} ({}), fetching from earliest available data",
-                        exchange,
-                        symbol,
-                        klines_timeframe
-                    );
-
-                    // Determine start time based on exchange capabilities
-                    // Most exchanges support 1-2 years of history via REST API
-                    let now = chrono::Utc::now();
-                    let start_time = match exchange.as_str() {
-                        "binance" => now - chrono::Duration::days(365 * 2), // 2 years
-                        "bybit" => now - chrono::Duration::days(365 * 2),   // 2 years
-                        "hyperliquid" => now - chrono::Duration::days(365), // 1 year (conservative)
-                        "kucoin" => now - chrono::Duration::days(365),      // 1 year
-                        "lighter" => now - chrono::Duration::days(180), // 6 months (conservative)
-                        "paradex" => now - chrono::Duration::days(180), // 6 months (conservative)
-                        _ => now - chrono::Duration::days(365),         // 1 year default
-                    };
-
-                    // Use smart chunking based on interval (from backfill logic)
-                    let interval_ms = match &klines_timeframe[..] {
-                        "1m" => 60_000i64,
-                        "3m" => 180_000,
-                        "5m" => 300_000,
-                        "15m" => 900_000,
-                        "30m" => 1_800_000,
-                        "1h" => 3_600_000,
-                        "2h" => 7_200_000,
-                        "4h" => 14_400_000,
-                        "8h" => 28_800_000,
-                        "12h" => 43_200_000,
-                        "1d" => 86_400_000,
-                        "1w" => 604_800_000,
-                        _ => 3_600_000, // default to 1 hour
-                    };
-
-                    // Calculate optimal chunk size based on interval
-                    let chunk_size = match &klines_timeframe[..] {
-                        "1m" | "3m" | "5m" => 1000,
-                        "15m" | "30m" | "1h" => 1000,
-                        "2h" | "4h" => 500,
-                        "8h" | "12h" => 500,
-                        "1d" | "1w" => 500,
-                        _ => 1000,
-                    };
-
-                    tracing::info!(
-                        "Fetching historical klines for {}/{} from {} to {} (chunk size: {})",
-                        exchange,
-                        symbol,
-                        start_time,
-                        now,
-                        chunk_size
-                    );
-
-                    // Fetch in chunks with progress tracking
-                    let mut current_start = start_time;
-                    let mut total_fetched = 0;
-
-                    loop {
-                        if shutdown.load(Ordering::Relaxed) {
-                            tracing::info!("Shutdown signal received during historical fetch");
-                            break;
-                        }
-
-                        // Calculate chunk end time
-                        let chunk_duration =
-                            chrono::Duration::milliseconds(interval_ms * chunk_size as i64);
-                        let chunk_end = (current_start + chunk_duration).min(now);
-
-                        // Fetch chunk (pass global symbol; client handles conversion)
-                        match client
-                            .get_klines(
-                                symbol,
-                                &klines_timeframe,
-                                Some(current_start),
-                                Some(chunk_end),
-                                Some(chunk_size as u32),
-                            )
-                            .await
-                        {
-                            Ok(klines) => {
-                                if klines.is_empty() {
-                                    tracing::debug!(
-                                        "No more klines available for {}/{}",
-                                        exchange,
-                                        symbol
-                                    );
-                                    break;
-                                }
-
-                                let klines_count = klines.len();
-                                total_fetched += klines_count;
-
-                                // Get latest timestamp to advance correctly
-                                let latest_kline_time =
-                                    klines.iter().map(|k| k.open_time).max().unwrap();
-
-                                // Store klines
-                                let repo = repository.lock().await;
-                                match repo.store_klines_with_exchange(&exchange, &klines).await {
-                                    Ok(_) => {
-                                        tracing::debug!(
-                                            "Stored {} klines for {}/{} (total: {})",
-                                            klines_count,
-                                            exchange,
-                                            symbol,
-                                            total_fetched
-                                        );
-                                    }
-                                    Err(e) => {
-                                        tracing::error!(
-                                            "Failed to store klines for {}/{}: {}",
-                                            exchange,
-                                            symbol,
-                                            e
-                                        );
-                                        break;
-                                    }
-                                }
-                                drop(repo);
-
-                                // Move to next interval after latest fetched kline
-                                current_start =
-                                    latest_kline_time + chrono::Duration::milliseconds(interval_ms);
-
-                                // If we've reached or passed the chunk_end, adjust
-                                if current_start >= chunk_end {
-                                    current_start = chunk_end;
-                                }
-
-                                // If we've reached now, we're done
-                                if current_start >= now || klines_count < chunk_size {
-                                    break;
-                                }
-
-                                // Note: Rate limiting is handled automatically by the RateLimiter in the exchange client
-                            }
-                            Err(e) => {
-                                let error_msg = e.to_string();
-                                if error_msg.contains("not available")
-                                    || error_msg.contains("not implemented")
-                                {
-                                    tracing::warn!(
-                                        "Klines not available for {}/{}: {}",
-                                        exchange,
-                                        symbol,
-                                        e
-                                    );
-                                } else {
-                                    tracing::error!(
-                                        "Failed to fetch klines for {}/{}: {}",
-                                        exchange,
-                                        symbol,
-                                        e
-                                    );
-                                }
-                                break;
-                            }
-                        }
-                    }
-
-                    tracing::info!(
-                        "Initial backfill complete for {}/{} ({}): {} klines fetched",
-                        exchange,
-                        symbol,
-                        klines_timeframe,
-                        total_fetched
-                    );
-                }
-                Some(latest) => {
-                    // Data exists - fetch from last kline until now to fill any gaps
-                    tracing::info!(
-                        "Found existing klines for {}/{} ({}), latest at {}",
-                        exchange,
-                        symbol,
-                        klines_timeframe,
-                        latest.open_time
-                    );
-
-                    let now = chrono::Utc::now();
-                    let start_from = latest.open_time + chrono::Duration::milliseconds(1);
-
-                    if start_from < now {
-                        // Use smart chunking for gap filling too
-                        let interval_ms = match &klines_timeframe[..] {
-                            "1m" => 60_000i64,
-                            "3m" => 180_000,
-                            "5m" => 300_000,
-                            "15m" => 900_000,
-                            "30m" => 1_800_000,
-                            "1h" => 3_600_000,
-                            "2h" => 7_200_000,
-                            "4h" => 14_400_000,
-                            "8h" => 28_800_000,
-                            "12h" => 43_200_000,
-                            "1d" => 86_400_000,
-                            "1w" => 604_800_000,
-                            _ => 3_600_000,
-                        };
-
-                        let chunk_size = match &klines_timeframe[..] {
-                            "1m" | "3m" | "5m" | "15m" | "30m" | "1h" => 1000,
-                            "2h" | "4h" | "8h" | "12h" | "1d" | "1w" => 500,
-                            _ => 1000,
-                        };
-
-                        tracing::info!(
-                            "Fetching missing klines for {}/{} from {} to {} (chunk size: {})",
-                            exchange,
-                            symbol,
-                            start_from,
-                            now,
-                            chunk_size
-                        );
-
-                        let mut current_start = start_from;
-                        let mut total_filled = 0;
-
-                        loop {
-                            if shutdown.load(Ordering::Relaxed) {
-                                tracing::info!("Shutdown signal received during gap fill");
-                                break;
-                            }
-
-                            let chunk_duration =
-                                chrono::Duration::milliseconds(interval_ms * chunk_size as i64);
-                            let chunk_end = (current_start + chunk_duration).min(now);
-
-                            match client
-                                .get_klines(
-                                    symbol,
-                                    &klines_timeframe,
-                                    Some(current_start),
-                                    Some(chunk_end),
-                                    Some(chunk_size as u32),
-                                )
-                                .await
-                            {
-                                Ok(klines) => {
-                                    if klines.is_empty() {
-                                        break;
-                                    }
-
-                                    let klines_count = klines.len();
-                                    total_filled += klines_count;
-
-                                    let latest_kline_time =
-                                        klines.iter().map(|k| k.open_time).max().unwrap();
-
-                                    let repo = repository.lock().await;
-                                    match repo.store_klines_with_exchange(&exchange, &klines).await
-                                    {
-                                        Ok(_) => {
-                                            tracing::debug!(
-                                                "Filled {} klines for {}/{} (total: {})",
-                                                klines_count,
-                                                exchange,
-                                                symbol,
-                                                total_filled
-                                            );
-                                        }
-                                        Err(e) => {
-                                            tracing::error!(
-                                                "Failed to store klines for {}/{}: {}",
-                                                exchange,
-                                                symbol,
-                                                e
-                                            );
-                                            break;
-                                        }
-                                    }
-                                    drop(repo);
-
-                                    // Move to next interval
-                                    current_start = latest_kline_time
-                                        + chrono::Duration::milliseconds(interval_ms);
-                                    if current_start >= chunk_end {
-                                        current_start = chunk_end;
-                                    }
-
-                                    if current_start >= now || klines_count < chunk_size {
-                                        break;
-                                    }
-
-                                    // Note: Rate limiting is handled automatically by the RateLimiter
-                                }
-                                Err(e) => {
-                                    tracing::error!(
-                                        "Failed to fetch missing klines for {}/{}: {}",
-                                        exchange,
-                                        symbol,
-                                        e
-                                    );
-                                    break;
-                                }
-                            }
-                        }
-
-                        if total_filled > 0 {
-                            tracing::info!(
-                                "Filled {} missing klines for {}/{}",
-                                total_filled,
-                                exchange,
-                                symbol
-                            );
-                        }
-                    }
-                }
-            }
-        }
-
-        tracing::info!(
-            "Initial klines check/backfill complete for {} on {} ({})",
-            symbols.len(),
-            exchange,
-            klines_timeframe
-        );
-
-        // Now start periodic fetching
-        let mut ticker = interval(Duration::from_secs(klines_interval));
-
-        loop {
-            // Use tokio::select! to check shutdown signal while waiting for next tick
-            tokio::select! {
-                _ = ticker.tick() => {
-                    // Continue with periodic klines fetch
-                }
-                _ = tokio::time::sleep(Duration::from_millis(100)) => {
-                    // Check shutdown signal periodically
-                    if shutdown.load(Ordering::Relaxed) {
-                        tracing::info!("Shutdown signal received for klines task ({})", exchange);
-                        break;
-                    }
-                    continue; // Wait for next tick or shutdown check
-                }
-            }
-
-            tracing::debug!(
-                "Fetching recent klines for exchange {} ({}, {} symbols)",
-                exchange,
-                klines_timeframe,
-                symbols.len()
-            );
-
-            let now = chrono::Utc::now();
-
-            for symbol in &symbols {
-                // Check shutdown before processing each symbol
-                if shutdown.load(Ordering::Relaxed) {
-                    tracing::info!("Shutdown signal received during klines fetch");
-                    break;
-                }
-
-                let repo = repository.lock().await;
-                let latest_kline = repo
-                    .get_latest_kline(&exchange, symbol, &klines_timeframe)
-                    .await?;
-                drop(repo);
-
-                // Fetch from latest kline or last hour if no data
-                let start_time = match latest_kline {
-                    Some(kline) => kline.open_time + chrono::Duration::milliseconds(1),
-                    None => now - chrono::Duration::hours(1), // Fallback to last hour
-                };
-
-                // Pass global symbol; client handles conversion
-                match client
-                    .get_klines(
-                        symbol,
-                        &klines_timeframe,
-                        Some(start_time),
-                        Some(now),
-                        Some(500),
-                    )
-                    .await
-                {
-                    Ok(klines) => {
-                        if !klines.is_empty() {
-                            let repo = repository.lock().await;
-                            match repo.store_klines_with_exchange(&exchange, &klines).await {
-                                Ok(_) => {
-                                    tracing::debug!(
-                                        "Stored {} klines for {}/{}",
-                                        klines.len(),
-                                        exchange,
-                                        symbol
-                                    );
-                                }
-                                Err(e) => {
-                                    tracing::error!(
-                                        "Failed to store klines for {}/{}: {}",
-                                        exchange,
-                                        symbol,
-                                        e
-                                    );
-                                }
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        let error_msg = e.to_string();
-                        if error_msg.contains("not available")
-                            || error_msg.contains("not implemented")
-                        {
-                            tracing::warn!(
-                                "Klines not available for {}/{}: {}",
-                                exchange,
-                                symbol,
-                                e
-                            );
-                        } else {
-                            tracing::error!(
-                                "Failed to fetch klines for {}/{}: {}",
-                                exchange,
-                                symbol,
-                                e
-                            );
-                        }
-                    }
-                }
-                tracing::info!(
-                    "Symbol {}/{} ({}): Completed periodic klines fetch cycle",
-                    exchange,
-                    symbol,
-                    klines_timeframe
-                );
-            }
-        }
-
-        tracing::info!("Klines fetching task for {} stopped", exchange);
-        Ok(())
-    }))
-}
-
 /// Build symbol → exchanges mapping (inverse of exchange → symbols).
 fn build_symbol_exchanges(
     exchange_symbols: &HashMap<String, Vec<String>>,
@@ -1173,7 +696,9 @@ async fn spawn_symbol_recheck_task(
 const EXCHANGE_CALL_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Await an exchange call, turning one that exceeds `EXCHANGE_CALL_TIMEOUT` into an error.
-async fn with_call_timeout<T>(call: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+pub(super) async fn with_call_timeout<T>(
+    call: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
     tokio::time::timeout(EXCHANGE_CALL_TIMEOUT, call)
         .await
         .unwrap_or_else(|_| {
@@ -1586,6 +1111,24 @@ async fn spawn_ticker_report_task(
     }))
 }
 
+/// Create partitions once a day, so that a service running for weeks does not fall back to the
+/// default partitions.
+fn spawn_partition_task(
+    pool: sqlx::PgPool,
+    shutdown: Arc<AtomicBool>,
+) -> tokio::task::JoinHandle<Result<()>> {
+    tokio::spawn(async move {
+        while history::sleep_until(Utc::now() + chrono::Duration::days(1), &shutdown).await {
+            if let Err(error) =
+                perps_database::partitions::create_partitions(&pool, PARTITION_DAYS_AHEAD).await
+            {
+                tracing::error!(%error, "Failed to create partitions; retrying in a day");
+            }
+        }
+        Ok(())
+    })
+}
+
 /// Spawn API server task
 async fn spawn_api_server_task(
     host: String,
@@ -1670,22 +1213,14 @@ pub async fn execute(args: StartArgs) -> Result<()> {
         }
     };
 
-    // Apply default klines timeframes if not provided
-    let klines_timeframes = if args.klines_timeframes.is_empty() {
-        vec!["1h".to_string()]
-    } else {
-        args.klines_timeframes.clone()
-    };
-
     tracing::info!("Exchanges: {:?}", exchanges);
     tracing::info!("Symbols file: {}", args.symbols_file);
     tracing::info!("Batch size: {}", args.batch_size);
-    tracing::info!("Klines backfill enabled: {}", args.enable_backfill);
     tracing::info!(
-        "Klines interval: {}s (timeframes: {:?})",
-        args.klines_interval,
-        klines_timeframes
+        "Klines and funding backfill enabled: {}",
+        args.enable_backfill
     );
+    tracing::info!("Klines timeframes: {:?}", args.klines_timeframes);
     tracing::info!("Report interval: {}s", args.report_interval);
 
     // Load symbols from file
@@ -1720,9 +1255,19 @@ pub async fn execute(args: StartArgs) -> Result<()> {
         .await?;
     let repository = Arc::new(Mutex::new(PostgresRepository::new(pool.clone())));
 
-    // Pre-create daily partitions for the next 7 days
-    tracing::info!("Ensuring daily partitions exist for the next 7 days");
-    perps_database::partitions::create_partitions(&pool, 7).await?;
+    // Partitions, from the oldest day the history tasks may fill to a week ahead. The
+    // partition task below keeps adding days.
+    let today = Utc::now().date_naive();
+    perps_database::create_partitions_for_range(
+        &pool,
+        today - history::LOOKBACK,
+        today + chrono::Duration::days(PARTITION_DAYS_AHEAD.into()),
+    )
+    .await?;
+    if args.enable_backfill {
+        perps_database::create_history_partitions(&pool, today - history::BACKFILL_LOOKBACK, today)
+            .await?;
+    }
 
     // Create shutdown signal
     let shutdown = Arc::new(AtomicBool::new(false));
@@ -1732,36 +1277,6 @@ pub async fn execute(args: StartArgs) -> Result<()> {
 
     // Note: WebSocket streaming is disabled. All data is fetched via REST API for better data quality.
     // The ticker and liquidity reports provide complete data with all 24h statistics.
-
-    // Spawn klines fetching tasks (one per exchange per timeframe) - only if backfill is enabled
-    if args.enable_backfill {
-        tracing::info!(
-            "Klines backfill enabled, spawning klines tasks for {} exchanges and {} timeframes",
-            exchange_symbols.len(),
-            klines_timeframes.len()
-        );
-        for (exchange, symbols) in &exchange_symbols {
-            for timeframe in &klines_timeframes {
-                tracing::info!(
-                    "Spawning klines task for exchange: {} with timeframe: {}",
-                    exchange,
-                    timeframe
-                );
-                let task = spawn_klines_task(
-                    exchange.clone(),
-                    symbols.clone(),
-                    args.klines_interval,
-                    timeframe.clone(),
-                    repository.clone(),
-                    shutdown.clone(),
-                )
-                .await?;
-                tasks.push(task);
-            }
-        }
-    } else {
-        tracing::info!("Klines backfill disabled, skipping klines tasks");
-    }
 
     // Initialize Parquet writer for orderbook storage
     let parquet_writer = Arc::new(Mutex::new(
@@ -1832,6 +1347,20 @@ pub async fn execute(args: StartArgs) -> Result<()> {
     )
     .await?;
     tasks.push(ticker_task);
+
+    // Spawn klines and funding rate tasks (one of each per exchange)
+    tasks.extend(history::spawn_tasks(
+        history::Collector {
+            clients: clients.clone(),
+            exchange_symbols: exchange_symbols.clone(),
+            repository: Arc::new(PostgresRepository::new(pool.clone())),
+            shutdown: shutdown.clone(),
+        },
+        &args.klines_timeframes,
+        args.enable_backfill,
+    )?);
+
+    tasks.push(spawn_partition_task(pool.clone(), shutdown.clone()));
 
     // Spawn API server task if enabled
     if args.enable_api {

@@ -61,6 +61,7 @@ pub struct ContractEntry {
     pub open_interest_usd: Option<String>,
     /// Funding rate as a decimal ratio (e.g. `-0.0005` = -0.05%) — use directly.
     pub funding_rate: Option<String>,
+    pub funding_interval_minutes: Option<i64>,
 }
 
 /// Normalized metrics for a single QFEX symbol, built from a `ContractEntry`.
@@ -87,6 +88,8 @@ pub struct SymbolMetrics {
     pub open_interest: Option<f64>,
     /// Funding rate as a **decimal ratio** (despite "bps" suffix in name).
     pub funding_rate_bps: Option<f64>,
+    /// Minutes between two funding charges.
+    pub funding_interval_minutes: Option<i64>,
 }
 
 // ── GET /candles/{symbol} ─────────────────────────────────────────────────────
@@ -111,7 +114,7 @@ pub struct CandleEntry {
     pub close: Option<String>,
     /// USD notional volume — maps to `turnover` in core.
     #[serde(rename = "usdVolume")]
-    pub usd_volume: Option<f64>,
+    pub usd_volume: Option<String>,
     /// Base-token (share) volume — maps to `volume` in core.
     #[serde(rename = "baseTokenVolume")]
     pub base_token_volume: Option<String>,
@@ -124,7 +127,8 @@ pub struct CandleEntry {
 /// Response from `GET /funding/{symbol}`.
 #[derive(Debug, Deserialize)]
 pub struct FundingHistoricResponse {
-    pub data: Vec<FundingPoint>,
+    /// `null` when the requested range holds no settlement
+    pub data: Option<Vec<FundingPoint>>,
     pub count: Option<i64>,
 }
 
@@ -132,6 +136,7 @@ pub struct FundingHistoricResponse {
 ///
 /// `rate` is a decimal ratio (same convention as `funding_rate_bps` in SymbolMetrics).
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FundingPoint {
     pub symbol: Option<String>,
     pub interval_minutes: Option<i64>,

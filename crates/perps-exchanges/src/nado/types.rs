@@ -100,3 +100,23 @@ pub struct AssetData {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub market_type: Option<String>, // "spot" or "perp"
 }
+
+/// Response to the archive's `candlesticks` query, newest first
+#[derive(Debug, Deserialize)]
+pub struct CandlesticksResponse {
+    pub candlesticks: Vec<Candlestick>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Candlestick {
+    /// Open time, Unix seconds
+    pub timestamp: String,
+    /// Candle length in seconds
+    pub granularity: i64,
+    pub open_x18: String,
+    pub high_x18: String,
+    pub low_x18: String,
+    pub close_x18: String,
+    /// Base asset volume, scaled by 10^18 like the prices
+    pub volume: String,
+}

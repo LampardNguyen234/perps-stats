@@ -381,7 +381,8 @@ impl IPerps for LighterClient {
         let mut rates = Vec::new();
         let mut window_end = end;
         while window_end > start && rates.len() < max_total {
-            let hours_remaining = ((window_end - start).num_seconds() as f64 / 3600.0).ceil() as i64;
+            // Both ends count: from 00:00 to 02:00 there are three entries
+            let hours_remaining = (window_end - start).num_hours() + 1;
             let count_back = hours_remaining.clamp(1, MAX_ENTRIES_PER_CALL);
             let window_start = window_end - chrono::Duration::hours(count_back);
 

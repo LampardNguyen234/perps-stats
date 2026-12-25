@@ -53,6 +53,9 @@ COPY --chown=perps:perps migrations /app/migrations
 # Copy configuration files
 COPY --chown=perps:perps equities.txt /app/symbols_equity.txt
 COPY --chown=perps:perps exchanges_equity.txt /app/exchanges_equity.txt
+# Read from the working directory; without it no symbol alias and no spot market is known
+COPY --chown=perps:perps symbol_aliases.toml /app/symbol_aliases.toml
+COPY --chown=perps:perps spot_symbols.txt /app/spot_symbols.txt
 
 # Switch to non-root user
 USER perps

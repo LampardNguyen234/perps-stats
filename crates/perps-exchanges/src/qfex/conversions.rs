@@ -99,6 +99,7 @@ pub fn contract_to_symbol_metrics(c: &ContractEntry) -> SymbolMetrics {
         mark_price_change_24h_pct: None,
         open_interest: parse(&c.open_interest),
         funding_rate_bps: parse(&c.funding_rate),
+        funding_interval_minutes: c.funding_interval_minutes,
     }
 }
 
@@ -238,6 +239,15 @@ pub fn metrics_to_open_interest(m: &SymbolMetrics) -> Result<OpenInterest> {
     })
 }
 
+/// Whole hours per funding period. An unknown or shorter period is an error, because the rate
+/// could not be compared with any other.
+fn funding_interval_hours(minutes: Option<i64>) -> Result<i32> {
+    match minutes {
+        Some(m) if m >= 60 && m % 60 == 0 => Ok((m / 60) as i32),
+        other => Err(anyhow!("unexpected funding interval: {:?} minutes", other)),
+    }
+}
+
 // ── SymbolMetrics → FundingRate ───────────────────────────────────────────────
 
 /// Build a core `FundingRate` from a `SymbolMetrics` entry.
@@ -248,14 +258,15 @@ pub fn metrics_to_funding_rate(m: &SymbolMetrics) -> Result<FundingRate> {
 
     // funding_rate_bps is a decimal ratio — use directly
     let funding_rate = f64_to_decimal_or_zero(m.funding_rate_bps, "funding_rate_bps");
+    let interval_hours = funding_interval_hours(m.funding_interval_minutes)?;
 
     Ok(FundingRate {
         symbol: global_symbol,
         funding_rate,
         predicted_rate: funding_rate,
         funding_time: Utc::now(),
-        next_funding_time: Utc::now() + chrono::Duration::hours(8),
-        funding_interval: 8,
+        next_funding_time: Utc::now() + chrono::Duration::hours(interval_hours.into()),
+        funding_interval: interval_hours,
         funding_rate_cap_floor: Decimal::ZERO,
     })
 }
@@ -275,17 +286,14 @@ pub fn funding_point_to_funding_rate(
         .to_string();
 
     let funding_rate = f64_to_decimal_or_zero(p.rate, "rate");
-
-    let funding_time = p
+    let interval_hours = funding_interval_hours(p.interval_minutes)?;
+    let window_start = p
         .window_start
         .as_deref()
-        .map(parse_iso8601)
-        .unwrap_or_else(Utc::now);
-
-    let interval_hours = p
-        .interval_minutes
-        .map(|m| (m / 60).max(1) as i32)
-        .unwrap_or(8);
+        .ok_or_else(|| anyhow!("funding point without windowStart"))?;
+    // The rate of a window is charged when the window ends.
+    let funding_time = DateTime::parse_from_rfc3339(window_start)?.with_timezone(&Utc)
+        + chrono::Duration::hours(interval_hours.into());
 
     Ok(FundingRate {
         symbol,
@@ -312,22 +320,19 @@ pub fn candle_to_kline(c: &CandleEntry, symbol: &str, interval: &str) -> Result<
     let low = str_to_decimal_or_zero(c.low.as_deref(), "low");
     let close = str_to_decimal_or_zero(c.close.as_deref(), "close");
 
-    let turnover = f64_to_decimal_or_zero(c.usd_volume, "usd_volume");
+    let turnover = str_to_decimal_or_zero(c.usd_volume.as_deref(), "usd_volume");
 
-    // Try base_token_volume first; fall back to turnover / close
-    let volume = if let Some(v) = c.base_token_volume.as_deref() {
-        str_to_decimal_or_zero(Some(v), "base_token_volume")
-    } else if close > Decimal::ZERO {
-        turnover / close
-    } else {
-        Decimal::ZERO
-    };
+    // `baseTokenVolume` is "0" even for candles with turnover, so derive volume when it is zero.
+    let mut volume = str_to_decimal_or_zero(c.base_token_volume.as_deref(), "base_token_volume");
+    if volume.is_zero() && close > Decimal::ZERO {
+        volume = turnover / close;
+    }
 
-    let open_time = c
+    let started_at = c
         .started_at
         .as_deref()
-        .map(parse_iso8601)
-        .unwrap_or_else(Utc::now);
+        .ok_or_else(|| anyhow!("candle without startedAt"))?;
+    let open_time = DateTime::parse_from_rfc3339(started_at)?.with_timezone(&Utc);
 
     Ok(Kline {
         symbol: global_symbol,
@@ -437,6 +442,7 @@ mod tests {
             mark_price_change_24h_pct: Some(0.3563),
             open_interest: Some(1936.145),
             funding_rate_bps: Some(-0.0005),
+            funding_interval_minutes: Some(60),
         }
     }
 
@@ -543,7 +549,7 @@ mod tests {
             high: Some("105.0".to_string()),
             low: Some("99.0".to_string()),
             close: Some("103.0".to_string()),
-            usd_volume: Some(10300.0), // 100 shares × $103
+            usd_volume: Some("10300.0".to_string()), // 100 shares × $103
             base_token_volume: None,
             trades: Some(50),
         };

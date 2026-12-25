@@ -207,10 +207,7 @@ async fn test_get_funding_rate_nvda() {
                 "funding_rate should be a decimal ratio (< 1), got: {}",
                 fr.funding_rate
             );
-            assert_eq!(
-                fr.funding_interval, 8,
-                "QFEX default funding interval is 8h"
-            );
+            assert_eq!(fr.funding_interval, 1, "QFEX charges funding hourly");
 
             println!("NVDA funding rate: {}", fr.funding_rate);
         }

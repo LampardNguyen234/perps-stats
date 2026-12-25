@@ -141,7 +141,7 @@ pub struct ExtendedFundingRate {
     #[serde(rename = "m")]
     pub market: String,
     #[serde(rename = "T")]
-    pub timestamp: i64, // seconds or milliseconds
+    pub timestamp: i64, // milliseconds
     #[serde(rename = "f")]
     pub funding_rate: String,
 }

@@ -10,6 +10,20 @@ pub struct PacificaResponse<T> {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// Paged endpoints only: pass as `cursor` to get the next page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+    #[serde(default)]
+    pub has_more: bool,
+}
+
+/// One settlement from `/funding_rate/history`
+#[derive(Debug, Clone, Deserialize)]
+pub struct PacificaFundingRate {
+    pub funding_rate: String,
+    pub next_funding_rate: String,
+    /// Unix milliseconds
+    pub created_at: i64,
 }
 
 /// Market information from /api/v1/info endpoint
@@ -86,12 +100,4 @@ pub struct PacificaKline {
     pub l: String,
     pub c: String,
     pub v: String,
-}
-
-/// Funding rate history from /api/v1/funding_rate/history endpoint
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct PacificaFundingRate {
-    pub symbol: String,
-    pub funding_rate: String,
-    pub timestamp: i64,
 }

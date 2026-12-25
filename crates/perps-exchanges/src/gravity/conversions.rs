@@ -255,37 +255,62 @@ pub fn gravity_funding_rate_to_funding_rate(
     gravity: GravityFundingRate,
     symbol: String,
 ) -> Result<FundingRate> {
-    let funding_time = nanos_to_unix_seconds(&gravity.funding_time)?;
+    let funding_time =
+        chrono::DateTime::from_timestamp(nanos_to_unix_seconds(&gravity.funding_time)?, 0)
+            .ok_or_else(|| anyhow!("Invalid funding_time"))?;
 
+    // The API quotes rates in percent.
     let funding_rate = Decimal::from_str(&gravity.funding_rate)
-        .map_err(|_| anyhow!("Failed to parse funding rate"))?;
+        .map_err(|_| anyhow!("Failed to parse funding rate"))?
+        / Decimal::ONE_HUNDRED;
 
     let predicted_rate = gravity
         .funding_rate_8_h_avg
         .as_ref()
         .and_then(|s| Decimal::from_str(s).ok())
-        .unwrap_or(Decimal::ZERO);
+        .unwrap_or(Decimal::ZERO)
+        / Decimal::ONE_HUNDRED;
 
     Ok(FundingRate {
         symbol,
         funding_rate,
         predicted_rate,
-        funding_time: chrono::DateTime::<chrono::Utc>::from_timestamp(funding_time, 0)
-            .ok_or_else(|| anyhow!("Invalid funding_time"))?,
-        next_funding_time: chrono::DateTime::<chrono::Utc>::from_timestamp(
-            funding_time + 8 * 3600,
-            0,
-        )
-        .ok_or_else(|| anyhow!("Invalid next_funding_time"))?, // 8 hours later
-        funding_interval: 8,                   // Gravity uses 8-hour intervals
+        funding_time,
+        next_funding_time: funding_time
+            + chrono::Duration::hours(gravity.funding_interval_hours.into()),
+        funding_interval: gravity.funding_interval_hours,
         funding_rate_cap_floor: Decimal::ZERO, // Not available from API
+    })
+}
+
+/// Gravity's name for a kline interval
+pub fn gravity_kline_interval(interval: &str) -> Result<&'static str> {
+    Ok(match interval {
+        "1m" => "CI_1_M",
+        "5m" => "CI_5_M",
+        "15m" => "CI_15_M",
+        "30m" => "CI_30_M",
+        "1h" => "CI_1_H",
+        "4h" => "CI_4_H",
+        "1d" => "CI_1_D",
+        "1w" => "CI_1_W",
+        _ => {
+            return Err(anyhow!(
+                "Unsupported kline interval: {}. Supported: 1m, 5m, 15m, 30m, 1h, 4h, 1d, 1w",
+                interval
+            ))
+        }
     })
 }
 
 /// Convert GravityKline to perps_core::Kline
 ///
 /// Phase 3: Maps candlestick data (implemented for completeness)
-pub fn gravity_kline_to_kline(gravity: GravityKline, symbol: String) -> Result<Kline> {
+pub fn gravity_kline_to_kline(
+    gravity: GravityKline,
+    symbol: String,
+    interval: &str,
+) -> Result<Kline> {
     let open_time_sec = nanos_to_unix_seconds(&gravity.open_time)?;
     let close_time_sec = nanos_to_unix_seconds(&gravity.close_time)?;
 
@@ -296,7 +321,7 @@ pub fn gravity_kline_to_kline(gravity: GravityKline, symbol: String) -> Result<K
 
     Ok(Kline {
         symbol,
-        interval: "1m".to_string(), // Default interval; should be passed as parameter
+        interval: interval.to_string(),
         open_time: chrono::DateTime::<chrono::Utc>::from_timestamp(open_time_sec, 0)
             .ok_or_else(|| anyhow!("Invalid open_time"))?,
         close_time: chrono::DateTime::<chrono::Utc>::from_timestamp(close_time_sec, 0)

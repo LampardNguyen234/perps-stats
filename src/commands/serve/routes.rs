@@ -27,14 +27,17 @@ pub fn create_routes(state: AppState) -> Router {
             "/liquidity/history",
             get(handlers::liquidity::get_liquidity_history),
         )
-        // Klines - DISABLED (no data yet)
-        // .route("/klines", get(handlers::klines::get_klines))
-        // Funding rates - DISABLED (no data yet)
-        // .route("/funding-rates", get(handlers::funding_rates::get_latest_funding_rates))
-        // .route(
-        //     "/funding-rates/history",
-        //     get(handlers::funding_rates::get_funding_rate_history),
-        // )
+        // Klines
+        .route("/klines", get(handlers::klines::get_klines))
+        // Funding rates
+        .route(
+            "/funding-rates",
+            get(handlers::funding_rates::get_latest_funding_rates),
+        )
+        .route(
+            "/funding-rates/history",
+            get(handlers::funding_rates::get_funding_rate_history),
+        )
         // Trades
         // .route("/trades", get(handlers::trades::get_trades))
         // Orderbooks

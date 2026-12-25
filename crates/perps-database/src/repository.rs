@@ -1,9 +1,11 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
+use chrono::{DurationRound, TimeDelta};
 use perps_core::*;
 use rust_decimal::{prelude::ToPrimitive, Decimal};
 use sqlx::{
+    postgres::PgRow,
     types::chrono::{DateTime, NaiveDate, Utc},
     PgPool, Row,
 };
@@ -298,31 +300,7 @@ impl PostgresRepository {
     /// Ensure partition exists for a given date and table.
     /// Creates the partition if it doesn't exist.
     pub async fn ensure_partition(&self, table: &str, date: NaiveDate) -> anyhow::Result<()> {
-        let partition_name = format!("{}_{}", table, date.format("%Y_%m_%d"));
-        let next_date = date
-            .succ_opt()
-            .ok_or_else(|| anyhow::anyhow!("Failed to calculate next date"))?;
-
-        let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_class WHERE relname = $1)")
-                .bind(&partition_name)
-                .fetch_one(&self.pool)
-                .await?;
-
-        if !exists {
-            let query = format!(
-                "CREATE TABLE IF NOT EXISTS {} PARTITION OF {} FOR VALUES FROM ('{}') TO ('{}')",
-                partition_name,
-                table,
-                date.format("%Y-%m-%d"),
-                next_date.format("%Y-%m-%d")
-            );
-
-            sqlx::query(&query).execute(&self.pool).await?;
-            tracing::debug!("Created partition: {}", partition_name);
-        }
-
-        Ok(())
+        crate::partitions::create_partition_for_date(&self.pool, table, date).await
     }
 
     /// Ensure partitions exist for a timestamp range
@@ -346,6 +324,42 @@ impl PostgresRepository {
         Ok(())
     }
 
+    /// Open time of the oldest stored kline
+    pub async fn get_earliest_kline_time(
+        &self,
+        exchange: &str,
+        symbol: &str,
+        interval: &str,
+    ) -> anyhow::Result<Option<DateTime<Utc>>> {
+        let time = sqlx::query_scalar(
+            "SELECT ts FROM klines WHERE exchange_id = $1 AND symbol = $2 AND interval = $3
+             ORDER BY ts LIMIT 1",
+        )
+        .bind(self.get_exchange_id(exchange).await?)
+        .bind(extract_base_symbol(symbol))
+        .bind(interval)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(time)
+    }
+
+    /// Time of the oldest stored funding rate
+    pub async fn get_earliest_funding_time(
+        &self,
+        exchange: &str,
+        symbol: &str,
+    ) -> anyhow::Result<Option<DateTime<Utc>>> {
+        let time = sqlx::query_scalar(
+            "SELECT ts FROM funding_rates WHERE exchange_id = $1 AND symbol = $2
+             ORDER BY ts LIMIT 1",
+        )
+        .bind(self.get_exchange_id(exchange).await?)
+        .bind(extract_base_symbol(symbol))
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(time)
+    }
+
     /// Drop old partitions older than the specified number of days
     pub async fn cleanup_old_partitions(&self, retention_days: i64) -> anyhow::Result<usize> {
         crate::partitions::drop_old_partitions(&self.pool, retention_days as i32).await
@@ -363,6 +377,22 @@ impl PostgresRepository {
         let mut stats: Vec<(String, usize)> = counts.into_iter().collect();
         stats.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(stats)
+    }
+}
+
+fn row_to_funding_rate(row: &PgRow, symbol: &str) -> FundingRate {
+    let funding_time: DateTime<Utc> = row.get("ts");
+    let interval: i16 = row.get("funding_interval_hours");
+    FundingRate {
+        symbol: symbol.to_string(),
+        funding_rate: row.get("rate"),
+        predicted_rate: row
+            .get::<Option<Decimal>, _>("next_rate")
+            .unwrap_or_default(),
+        funding_time,
+        next_funding_time: funding_time + TimeDelta::hours(interval.into()),
+        funding_interval: interval.into(),
+        funding_rate_cap_floor: Decimal::ZERO, // Not stored
     }
 }
 
@@ -574,36 +604,64 @@ impl Repository for PostgresRepository {
         }
 
         let exchange_id = self.get_exchange_id(exchange).await?;
-        let mut tx = self.pool.begin().await?;
 
+        // One row per (symbol, funding time), last one wins: ON CONFLICT DO UPDATE rejects a
+        // statement that touches the same row twice.
+        let mut rows: HashMap<(String, DateTime<Utc>), &FundingRate> = HashMap::new();
         for rate in rates {
-            // Normalize symbol to global format
-            let normalized_symbol = extract_base_symbol(&rate.symbol);
-
-            sqlx::query(
-                r#"
-                INSERT INTO funding_rates (
-                    exchange_id, symbol, rate, next_rate, ts
-                )
-                VALUES ($1, $2, $3, $4, $5)
-                ON CONFLICT DO NOTHING
-                "#,
-            )
-            .bind(exchange_id)
-            .bind(&normalized_symbol)
-            .bind(rate.funding_rate)
-            .bind(rate.predicted_rate)
-            .bind(rate.funding_time)
-            .execute(&mut *tx)
-            .await?;
+            if rate.funding_interval <= 0 {
+                tracing::warn!(
+                    exchange,
+                    symbol = %rate.symbol,
+                    "Not storing a funding rate without interval (a dividend payment, or unknown)"
+                );
+                continue;
+            }
+            // Exchanges stamp a settlement up to a few seconds off the hour. Rounding gives every
+            // exchange the same timestamp for it.
+            let ts = rate.funding_time.duration_round(TimeDelta::minutes(1))?;
+            rows.insert((extract_base_symbol(&rate.symbol), ts), rate);
         }
 
-        tx.commit().await?;
-        tracing::info!(
-            "✓ Stored {} funding rate records to database for exchange {}",
-            rates.len(),
-            exchange
-        );
+        let mut symbols: Vec<String> = Vec::with_capacity(rows.len());
+        let mut timestamps: Vec<DateTime<Utc>> = Vec::with_capacity(rows.len());
+        let mut values: Vec<Decimal> = Vec::with_capacity(rows.len());
+        let mut next_rates: Vec<Option<Decimal>> = Vec::with_capacity(rows.len());
+        let mut intervals: Vec<i16> = Vec::with_capacity(rows.len());
+        for ((symbol, ts), rate) in rows {
+            symbols.push(symbol);
+            timestamps.push(ts);
+            values.push(rate.funding_rate);
+            // Clients report "no prediction" as zero.
+            next_rates.push(Some(rate.predicted_rate).filter(|r| !r.is_zero()));
+            intervals.push(i16::try_from(rate.funding_interval)?);
+        }
+
+        let stored = sqlx::query(
+            r#"
+            INSERT INTO funding_rates (
+                exchange_id, symbol, ts, rate, next_rate, funding_interval_hours
+            )
+            SELECT $1, * FROM UNNEST(
+                $2::text[], $3::timestamptz[], $4::numeric[], $5::numeric[], $6::int2[]
+            )
+            ON CONFLICT (exchange_id, symbol, ts) DO UPDATE SET
+                rate = EXCLUDED.rate,
+                next_rate = EXCLUDED.next_rate,
+                funding_interval_hours = EXCLUDED.funding_interval_hours
+            "#,
+        )
+        .bind(exchange_id)
+        .bind(&symbols)
+        .bind(&timestamps)
+        .bind(&values)
+        .bind(&next_rates)
+        .bind(&intervals)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        tracing::debug!(exchange, stored, "Stored funding rates");
         Ok(())
     }
 
@@ -638,46 +696,79 @@ impl Repository for PostgresRepository {
         }
 
         let exchange_id = self.get_exchange_id(exchange).await?;
-        let mut tx = self.pool.begin().await?;
+
+        let mut symbols: Vec<String> = Vec::with_capacity(klines.len());
+        let mut intervals: Vec<String> = Vec::with_capacity(klines.len());
+        let mut open_times: Vec<DateTime<Utc>> = Vec::with_capacity(klines.len());
+        let mut close_times: Vec<DateTime<Utc>> = Vec::with_capacity(klines.len());
+        let mut opens: Vec<Decimal> = Vec::with_capacity(klines.len());
+        let mut highs: Vec<Decimal> = Vec::with_capacity(klines.len());
+        let mut lows: Vec<Decimal> = Vec::with_capacity(klines.len());
+        let mut closes: Vec<Decimal> = Vec::with_capacity(klines.len());
+        let mut volumes: Vec<Decimal> = Vec::with_capacity(klines.len());
+        let mut quote_volumes: Vec<Decimal> = Vec::with_capacity(klines.len());
 
         for kline in klines {
-            // Normalize symbol to global format
-            let normalized_symbol = extract_base_symbol(&kline.symbol);
-
-            sqlx::query(
-                r#"
-                INSERT INTO klines (
-                    exchange_id, symbol, interval,
-                    open_time, close_time,
-                    open_price, high_price, low_price, close_price,
-                    volume, quote_volume, trade_count
-                )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-                ON CONFLICT (exchange_id, symbol, interval, open_time) DO NOTHING
-                "#,
-            )
-            .bind(exchange_id)
-            .bind(&normalized_symbol)
-            .bind(&kline.interval)
-            .bind(kline.open_time)
-            .bind(kline.close_time)
-            .bind(kline.open)
-            .bind(kline.high)
-            .bind(kline.low)
-            .bind(kline.close)
-            .bind(kline.volume)
-            .bind(kline.turnover) // Use turnover as quote_volume
-            .bind(Some(0)) // trade_count is not in Kline, set to 0
-            .execute(&mut *tx)
-            .await?;
+            symbols.push(extract_base_symbol(&kline.symbol));
+            intervals.push(kline.interval.clone());
+            open_times.push(kline.open_time);
+            close_times.push(kline.close_time);
+            opens.push(kline.open);
+            highs.push(kline.high);
+            lows.push(kline.low);
+            closes.push(kline.close);
+            volumes.push(kline.volume);
+            quote_volumes.push(kline.turnover);
         }
 
-        tx.commit().await?;
-        tracing::info!(
-            "✓ Stored {} kline records to database for exchange {}",
-            klines.len(),
-            exchange
-        );
+        // Exchanges may still correct a candle shortly after it closed, so the latest version wins.
+        // `ts` always equals `open_time`. trade_count stays NULL: `Kline` does not carry it.
+        let stored = sqlx::query(
+            r#"
+            INSERT INTO klines (
+                exchange_id, symbol, interval, open_time, ts, close_time,
+                open_price, high_price, low_price, close_price, volume, quote_volume
+            )
+            SELECT DISTINCT ON (k.symbol, k.interval, k.open_time)
+                   $1, k.symbol, k.interval, k.open_time, k.open_time, k.close_time,
+                   k.open, k.high, k.low, k.close, k.volume, k.quote_volume
+            FROM UNNEST(
+                $2::text[], $3::text[], $4::timestamptz[], $5::timestamptz[],
+                $6::numeric[], $7::numeric[], $8::numeric[], $9::numeric[],
+                $10::numeric[], $11::numeric[]
+            ) AS k(symbol, interval, open_time, close_time, open, high, low, close, volume, quote_volume)
+            ON CONFLICT (exchange_id, symbol, interval, ts) DO UPDATE SET
+                close_time = EXCLUDED.close_time,
+                open_price = EXCLUDED.open_price,
+                high_price = EXCLUDED.high_price,
+                low_price = EXCLUDED.low_price,
+                close_price = EXCLUDED.close_price,
+                volume = EXCLUDED.volume,
+                quote_volume = EXCLUDED.quote_volume
+            -- Most repeated candles are unchanged; do not rewrite those
+            WHERE (klines.open_price, klines.high_price, klines.low_price, klines.close_price,
+                   klines.volume, klines.quote_volume)
+                IS DISTINCT FROM
+                  (EXCLUDED.open_price, EXCLUDED.high_price, EXCLUDED.low_price,
+                   EXCLUDED.close_price, EXCLUDED.volume, EXCLUDED.quote_volume)
+            "#,
+        )
+        .bind(exchange_id)
+        .bind(&symbols)
+        .bind(&intervals)
+        .bind(&open_times)
+        .bind(&close_times)
+        .bind(&opens)
+        .bind(&highs)
+        .bind(&lows)
+        .bind(&closes)
+        .bind(&volumes)
+        .bind(&quote_volumes)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        tracing::debug!(exchange, stored, "Stored klines");
         Ok(())
     }
 
@@ -988,8 +1079,8 @@ impl Repository for PostgresRepository {
                 SELECT interval, open_time, close_time, open_price, high_price, low_price,
                        close_price, volume, quote_volume, trade_count, ts
                 FROM klines
-                WHERE exchange_id = $1 AND symbol = $2 AND interval = $3 AND open_time >= $4 AND open_time < $5
-                ORDER BY open_time DESC
+                WHERE exchange_id = $1 AND symbol = $2 AND interval = $3 AND ts >= $4 AND ts < $5
+                ORDER BY ts DESC
                 LIMIT {}
                 "#,
                 limit_val
@@ -999,8 +1090,8 @@ impl Repository for PostgresRepository {
             SELECT interval, open_time, close_time, open_price, high_price, low_price,
                    close_price, volume, quote_volume, trade_count, ts
             FROM klines
-            WHERE exchange_id = $1 AND symbol = $2 AND interval = $3 AND open_time >= $4 AND open_time < $5
-            ORDER BY open_time DESC
+            WHERE exchange_id = $1 AND symbol = $2 AND interval = $3 AND ts >= $4 AND ts < $5
+            ORDER BY ts DESC
             "#
             .to_string()
         };
@@ -1048,7 +1139,7 @@ impl Repository for PostgresRepository {
                    close_price, volume, quote_volume
             FROM klines
             WHERE exchange_id = $1 AND symbol = $2 AND interval = $3
-            ORDER BY open_time DESC
+            ORDER BY ts DESC
             LIMIT 1
             "#,
         )
@@ -1146,7 +1237,7 @@ impl Repository for PostgresRepository {
         let query = if let Some(limit_val) = limit {
             format!(
                 r#"
-                SELECT rate, next_rate, ts
+                SELECT rate, next_rate, funding_interval_hours, ts
                 FROM funding_rates
                 WHERE exchange_id = $1 AND symbol = $2 AND ts >= $3 AND ts <= $4
                 ORDER BY ts DESC
@@ -1156,7 +1247,7 @@ impl Repository for PostgresRepository {
             )
         } else {
             r#"
-            SELECT rate, next_rate, ts
+            SELECT rate, next_rate, funding_interval_hours, ts
             FROM funding_rates
             WHERE exchange_id = $1 AND symbol = $2 AND ts >= $3 AND ts <= $4
             ORDER BY ts DESC
@@ -1174,16 +1265,7 @@ impl Repository for PostgresRepository {
 
         let mut rates = Vec::new();
         for row in rows {
-            let ts: DateTime<Utc> = row.get("ts");
-            rates.push(FundingRate {
-                symbol: symbol.to_string(),
-                funding_rate: row.get("rate"),
-                predicted_rate: row.get("next_rate"),
-                funding_time: ts,
-                next_funding_time: ts, // Default to same as funding_time
-                funding_interval: 8,   // Default 8 hours
-                funding_rate_cap_floor: rust_decimal::Decimal::ZERO, // Default to 0
-            });
+            rates.push(row_to_funding_rate(&row, symbol));
         }
 
         Ok(rates)
@@ -1199,7 +1281,7 @@ impl Repository for PostgresRepository {
 
         let row = sqlx::query(
             r#"
-            SELECT rate, next_rate, ts
+            SELECT rate, next_rate, funding_interval_hours, ts
             FROM funding_rates
             WHERE exchange_id = $1 AND symbol = $2
             ORDER BY ts DESC
@@ -1211,18 +1293,7 @@ impl Repository for PostgresRepository {
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(row.map(|r| {
-            let ts: DateTime<Utc> = r.get("ts");
-            FundingRate {
-                symbol: symbol.to_string(),
-                funding_rate: r.get("rate"),
-                predicted_rate: r.get("next_rate"),
-                funding_time: ts,
-                next_funding_time: ts, // Default to same as funding_time
-                funding_interval: 8,   // Default 8 hours
-                funding_rate_cap_floor: rust_decimal::Decimal::ZERO, // Default to 0
-            }
-        }))
+        Ok(row.map(|r| row_to_funding_rate(&r, symbol)))
     }
 
     async fn get_orderbooks(

@@ -1,3 +1,6 @@
+use crate::funding::{
+    set_intervals_from_gaps, FundingIntervals, HISTORY_OVERLAP, HISTORY_OVERLAP_ROWS,
+};
 use super::conversions::*;
 use super::error::BinanceError;
 use super::ticker_calculator::{calculate_ticker_from_klines, parse_timeframe};
@@ -31,6 +34,7 @@ pub struct BinanceClient {
     leverage_cache: ContractCache<Decimal>,
     /// Rate limiter for API calls
     rate_limiter: Arc<RateLimiter>,
+    funding_intervals: Arc<FundingIntervals>,
     /// Optional stream manager for WebSocket-based orderbook streaming
     stream_manager: Option<Arc<perps_core::WsOrderbookManager>>,
 }
@@ -45,6 +49,7 @@ impl Clone for BinanceClient {
             symbols_cache: self.symbols_cache.clone(),
             leverage_cache: self.leverage_cache.clone(),
             rate_limiter: Arc::clone(&self.rate_limiter),
+            funding_intervals: Arc::clone(&self.funding_intervals),
             stream_manager: self.stream_manager.clone(),
         }
     }
@@ -94,6 +99,7 @@ impl BinanceClient {
             symbols_cache: SymbolsCache::new(),
             leverage_cache: ContractCache::new(),
             rate_limiter: Arc::new(RateLimiter::binance()),
+            funding_intervals: Arc::default(),
             stream_manager: None,
         }
     }
@@ -130,6 +136,7 @@ impl BinanceClient {
             symbols_cache: SymbolsCache::new(),
             leverage_cache: ContractCache::new(),
             rate_limiter: Arc::new(RateLimiter::binance()),
+            funding_intervals: Arc::default(),
             stream_manager: Some(stream_manager),
         })
     }
@@ -150,6 +157,7 @@ impl BinanceClient {
             symbols_cache: SymbolsCache::new(),
             leverage_cache: ContractCache::new(),
             rate_limiter: Arc::new(RateLimiter::binance()),
+            funding_intervals: Arc::default(),
             stream_manager: None,
         }
     }
@@ -164,6 +172,7 @@ impl BinanceClient {
             symbols_cache: SymbolsCache::new(),
             leverage_cache: ContractCache::new(),
             rate_limiter,
+            funding_intervals: Arc::default(),
             stream_manager: None,
         }
     }
@@ -178,6 +187,7 @@ impl BinanceClient {
             symbols_cache: SymbolsCache::new(),
             leverage_cache: ContractCache::new(),
             rate_limiter: Arc::new(RateLimiter::binance()),
+            funding_intervals: Arc::default(),
             stream_manager: None,
         }
     }
@@ -497,7 +507,7 @@ impl BinanceClient {
 
         let next_funding_time = data["nextFundingTime"]
             .as_i64()
-            .unwrap_or(funding_time + 8 * 3600 * 1000); // Default: 8 hours later
+            .unwrap_or(funding_time); // Unknown
 
         Ok(FundingRate {
             symbol: self.normalize_symbol(symbol),
@@ -505,9 +515,19 @@ impl BinanceClient {
             predicted_rate: funding_rate, // Binance doesn't provide predicted rate separately
             funding_time: timestamp_to_datetime(funding_time)?,
             next_funding_time: timestamp_to_datetime(next_funding_time)?,
-            funding_interval: 8, // Binance uses 8-hour funding intervals
+            funding_interval: 0, // Differs per symbol; set by the caller
             funding_rate_cap_floor: Decimal::new(75, 4), // ±0.75%
         })
+    }
+
+    /// Hours between two settlements of `binance_symbol`
+    async fn funding_interval(&self, binance_symbol: &str) -> anyhow::Result<i32> {
+        self.funding_intervals
+            .get(binance_symbol, || async {
+                let data = self.get("/fapi/v1/fundingInfo").await?;
+                Ok(serde_json::from_value(data)?)
+            })
+            .await
     }
 
     /// Convert Binance funding rate from funding rate history endpoint to our FundingRate type
@@ -527,16 +547,13 @@ impl BinanceClient {
             .as_i64()
             .unwrap_or_else(|| Utc::now().timestamp_millis());
 
-        // Historical data doesn't include nextFundingTime, calculate it
-        let next_funding_time = funding_time + 8 * 3600 * 1000; // 8 hours later
-
         Ok(FundingRate {
             symbol: self.normalize_symbol(symbol),
             funding_rate,
             predicted_rate: funding_rate, // Binance doesn't provide predicted rate separately
             funding_time: timestamp_to_datetime(funding_time)?,
-            next_funding_time: timestamp_to_datetime(next_funding_time)?,
-            funding_interval: 8, // Binance uses 8-hour funding intervals
+            next_funding_time: timestamp_to_datetime(funding_time)?, // Set by the caller
+            funding_interval: 0, // Differs per symbol; set by the caller
             funding_rate_cap_floor: Decimal::new(75, 4), // ±0.75%
         })
     }
@@ -910,7 +927,9 @@ impl IPerps for BinanceClient {
         let binance_symbol = denormalize_symbol(&self.parse_symbol(symbol));
         let endpoint = format!("/fapi/v1/premiumIndex?symbol={}", binance_symbol);
         let data: serde_json::Value = self.get(&endpoint).await?;
-        self.convert_funding_rate(data)
+        let mut rate = self.convert_funding_rate(data)?;
+        rate.funding_interval = self.funding_interval(&binance_symbol).await?;
+        Ok(rate)
     }
 
     async fn get_funding_rate_history(
@@ -924,25 +943,44 @@ impl IPerps for BinanceClient {
         let mut endpoint = format!("/fapi/v1/fundingRate?symbol={}", binance_symbol);
 
         if let Some(start) = start_time {
+            let start = start - HISTORY_OVERLAP;
             endpoint.push_str(&format!("&startTime={}", start.timestamp_millis()));
         }
         if let Some(end) = end_time {
             endpoint.push_str(&format!("&endTime={}", end.timestamp_millis()));
         }
         if let Some(lim) = limit {
-            endpoint.push_str(&format!("&limit={}", lim));
+            let extra = start_time.map_or(0, |_| HISTORY_OVERLAP_ROWS);
+            endpoint.push_str(&format!("&limit={}", lim.saturating_add(extra).min(1000)));
         }
 
         let data: serde_json::Value = self.get(&endpoint).await?;
         let rates_array = data.as_array().ok_or(BinanceError::InvalidResponse)?;
 
         let mut rates = Vec::new();
+        // Dividend payments, charged one second after a regular settlement. They are one-off
+        // amounts, not rates over a period, so they keep interval 0 and are not stored.
+        let mut dividends = Vec::new();
         for rate_data in rates_array {
             // Use convert_funding_rate_history for the /fapi/v1/fundingRate endpoint
             match self.convert_funding_rate_history(rate_data.clone()) {
+                Ok(rate) if rate_data["rateType"] == "Special" => dividends.push(rate),
                 Ok(rate) => rates.push(rate),
                 Err(e) => warn!("Failed to convert funding rate: {}", e),
             }
+        }
+        let current = self.funding_interval(&binance_symbol).await?;
+        for rate in &mut rates {
+            rate.funding_interval = current;
+        }
+        set_intervals_from_gaps(&mut rates);
+        rates.extend(dividends);
+        rates.sort_by_key(|r| r.funding_time);
+        if let Some(start) = start_time {
+            rates.retain(|r| r.funding_time >= start);
+        }
+        if let Some(lim) = limit {
+            rates.truncate(lim as usize);
         }
 
         Ok(rates)

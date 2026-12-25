@@ -100,8 +100,7 @@ pub fn fill_to_trade(f: &FillData, global_symbol: String) -> Result<Trade> {
 }
 
 /// `history-fund-rate` doesn't provide interval/next-funding/predicted-rate/cap-floor —
-/// those fields are zeroed, matching the project's convention for history-only endpoints
-/// (see `bybit::client::get_funding_rate_history`).
+/// those fields are zeroed here, and the client then fills in the interval.
 pub fn history_entry_to_funding_rate(
     e: &HistoryFundEntry,
     global_symbol: String,

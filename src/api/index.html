@@ -708,6 +708,49 @@
                 ]
             },
             {
+                id: 'klines',
+                category: 'Klines',
+                title: 'Klines',
+                method: 'GET',
+                path: '/klines',
+                description: 'Get closed OHLCV candles, newest first. The service collects 5m and 1h by default.',
+                parameters: [
+                    { name: 'exchange', type: 'select', required: true, description: 'Exchange name (required)', options: 'dynamic' },
+                    { name: 'symbol', type: 'text', required: true, description: 'Trading symbol (required)', placeholder: 'BTC' },
+                    { name: 'interval', type: 'text', required: true, description: 'Candle length (required)', placeholder: '1h' },
+                    { name: 'start', type: 'datetime-local', required: false, description: 'Start time - Unix timestamp in seconds' },
+                    { name: 'end', type: 'datetime-local', required: false, description: 'End time - Unix timestamp in seconds' },
+                    { name: 'limit', type: 'number', required: false, description: 'Maximum records', placeholder: '100', min: 1, max: 500 }
+                ]
+            },
+            {
+                id: 'funding-rates',
+                category: 'Funding',
+                title: 'Latest Funding Rate',
+                method: 'GET',
+                path: '/funding-rates',
+                description: 'Get the most recent funding rate. rate_1h is the rate per hour and apr the same over a year, both fractions; compare exchanges with these, because funding periods differ.',
+                parameters: [
+                    { name: 'exchange', type: 'select', required: true, description: 'Exchange name (required)', options: 'dynamic' },
+                    { name: 'symbol', type: 'text', required: true, description: 'Trading symbol (required)', placeholder: 'BTC' }
+                ]
+            },
+            {
+                id: 'funding-rates-history',
+                category: 'Funding',
+                title: 'Funding Rate History',
+                method: 'GET',
+                path: '/funding-rates/history',
+                description: 'Get settled funding rates within a time range, newest first. rate_1h is the rate per hour and apr the same over a year, both fractions; compare exchanges with these, because funding periods differ.',
+                parameters: [
+                    { name: 'exchange', type: 'select', required: true, description: 'Exchange name (required)', options: 'dynamic' },
+                    { name: 'symbol', type: 'text', required: true, description: 'Trading symbol (required)', placeholder: 'BTC' },
+                    { name: 'start', type: 'datetime-local', required: false, description: 'Start time - Unix timestamp in seconds' },
+                    { name: 'end', type: 'datetime-local', required: false, description: 'End time - Unix timestamp in seconds' },
+                    { name: 'limit', type: 'number', required: false, description: 'Maximum records', placeholder: '100', min: 1, max: 500 }
+                ]
+            },
+            {
                 id: 'slippage',
                 category: 'Slippage',
                 title: 'Latest Slippage',

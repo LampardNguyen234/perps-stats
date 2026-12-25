@@ -146,37 +146,14 @@ async fn test_get_open_interest_btc() {
     }
 }
 
-/// Test that get_klines returns 1h kline data for BTC
+/// 01 publishes no candles, so every interval is rejected
 #[tokio::test]
-async fn test_get_klines_btc_1h() {
+async fn test_get_klines_unsupported() {
     let client = O1Client::new();
-
-    match client.get_klines("BTC", "1h", None, None, Some(5)).await {
-        Ok(klines) => {
-            assert!(!klines.is_empty(), "Should return at least one kline");
-
-            for kline in &klines {
-                assert_eq!(kline.interval, "1h", "Interval should be 1h");
-            }
-
-            tracing::info!("Successfully fetched {} klines for BTC 1h", klines.len());
-        }
-        Err(e) => {
-            eprintln!("01.xyz API unavailable (expected in CI): {}", e);
-        }
+    for interval in ["5m", "1h"] {
+        let result = client.get_klines("BTC", interval, None, None, None).await;
+        assert!(result.is_err(), "{interval} should be rejected");
     }
-}
-
-/// Test that get_klines rejects unsupported intervals (client-side validation)
-#[tokio::test]
-async fn test_get_klines_rejects_5m() {
-    let client = O1Client::new();
-
-    let result = client.get_klines("BTC", "5m", None, None, None).await;
-    assert!(
-        result.is_err(),
-        "Expected error for unsupported interval '5m'"
-    );
 }
 
 /// Test that get_recent_trades returns trade data for BTC

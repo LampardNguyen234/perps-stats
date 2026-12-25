@@ -1,5 +1,5 @@
 use anyhow::{anyhow, Result};
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DurationRound, DateTime, TimeZone, Utc};
 use perps_core::{
     FundingRate as CoreFundingRate, Kline, Market as CoreMarket, Orderbook, OrderbookLevel, Ticker,
 };
@@ -179,14 +179,22 @@ pub fn to_orderbook(symbol: &str, bids: &[Order], asks: &[Order]) -> Result<Orde
 }
 
 /// Convert Lighter FundingRate to core FundingRate
+///
+/// `/funding-rates` quotes every rate per 8 hours, to compare exchanges, while Lighter charges an
+/// eighth of it every hour. Return the hourly charge, as the funding history does.
 pub fn to_funding_rate(fr: &FundingRate) -> Result<CoreFundingRate> {
+    let funding_rate = Decimal::from_f64(fr.rate)
+        .ok_or_else(|| anyhow!("Invalid funding rate value '{}'", fr.rate))?
+        / Decimal::from(8);
+    let now = Utc::now();
     Ok(CoreFundingRate {
         symbol: fr.symbol.clone(),
-        funding_rate: Decimal::from_f64(fr.rate).unwrap_or_else(|| Decimal::from(0)),
-        predicted_rate: Decimal::from_f64(fr.rate).unwrap_or_else(|| Decimal::from(0)),
-        funding_time: Utc::now(),
-        next_funding_time: Utc::now() + chrono::Duration::hours(8), // Assume 8 hour funding
-        funding_interval: 8, // Assume 8 hour funding interval
+        funding_rate,
+        predicted_rate: funding_rate,
+        funding_time: now,
+        next_funding_time: now.duration_trunc(chrono::Duration::hours(1))?
+            + chrono::Duration::hours(1),
+        funding_interval: 1,
         funding_rate_cap_floor: Decimal::from_str("0.75").unwrap_or(Decimal::ZERO),
     })
 }
@@ -203,7 +211,13 @@ pub fn to_funding_rate_history(symbol: &str, entry: &FundingHistoryEntry) -> Res
         .rate
         .parse()
         .map_err(|_| anyhow!("Invalid funding rate value '{}'", entry.rate))?;
-    let funding_rate = Decimal::from_f64(rate_pct / 100.0).unwrap_or(Decimal::ZERO);
+    let magnitude = Decimal::from_f64(rate_pct / 100.0).unwrap_or(Decimal::ZERO);
+    // `rate` has no sign: `direction` names the side that pays.
+    let funding_rate = match entry.direction.as_str() {
+        "long" => magnitude,
+        "short" => -magnitude,
+        other => return Err(anyhow!("Unknown funding direction '{}'", other)),
+    };
 
     Ok(CoreFundingRate {
         symbol: symbol.to_string(),
@@ -263,4 +277,26 @@ fn estimate_close_time(open_time: &DateTime<Utc>, interval: &str) -> DateTime<Ut
     };
 
     *open_time + duration
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn history(rate: &str, direction: &str) -> Result<CoreFundingRate> {
+        let entry = FundingHistoryEntry {
+            timestamp: 1798153200,
+            value: "0.0001".into(),
+            rate: rate.into(),
+            direction: direction.into(),
+        };
+        to_funding_rate_history("BTC", &entry)
+    }
+
+    #[test]
+    fn funding_history_is_signed_by_direction() {
+        let rate = Decimal::from_str("0.000371").unwrap();
+        assert_eq!(history("0.0371", "long").unwrap().funding_rate, rate);
+        assert_eq!(history("0.0371", "short").unwrap().funding_rate, -rate);
+        assert!(history("0.0371", "?").is_err());
+    }
 }
