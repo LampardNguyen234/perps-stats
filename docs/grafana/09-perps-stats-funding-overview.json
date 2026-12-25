@@ -1,0 +1,592 @@
+{
+  "uid": "perps-funding",
+  "title": "09. Perps Funding Overview",
+  "tags": [
+    "perps-stats",
+    "funding",
+    "overview"
+  ],
+  "schemaVersion": 42,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "timezone": "utc",
+  "refresh": "",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "timepicker": {},
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": [
+      {
+        "type": "datasource",
+        "name": "datasource",
+        "label": "Data source",
+        "query": "grafana-postgresql-datasource",
+        "refresh": 1,
+        "regex": "/^perps-stats$/",
+        "multi": false,
+        "includeAll": false,
+        "options": [],
+        "current": {},
+        "hide": 2,
+        "description": "Always the data source named perps-stats"
+      },
+      {
+        "type": "query",
+        "name": "exchanges",
+        "label": "Exchanges",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${datasource}"
+        },
+        "query": "SELECT name FROM exchanges ORDER BY name",
+        "definition": "SELECT name FROM exchanges ORDER BY name",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "regex": "",
+        "sort": 0,
+        "options": [],
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Perps dashboards",
+      "tags": [
+        "perps-stats"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "icon": "external link",
+      "tooltip": "",
+      "url": ""
+    }
+  ],
+  "panels": [
+    {
+      "type": "table",
+      "title": "Largest funding differences",
+      "description": "Long where funding is lowest, short where it is highest, using the average settled rate in the range. Fees: taker, opening and closing both legs. Slippage, price differences between exchanges and margin are not included, and past funding may not continue.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS (\n  SELECT e.name AS exchange, e.taker_fee, f.symbol, SUM(f.rate) / SUM(f.funding_interval_hours) * 8760 * 100 AS apr, SUM(f.funding_interval_hours) AS hours\n  FROM funding_rates f\n  JOIN exchanges e ON e.id = f.exchange_id\n  WHERE $__timeFilter(f.ts) AND e.name IN ($exchanges)\n  GROUP BY 1, 2, 3\n)\n, c AS (  -- drop exchanges with less than half of the range, their average is not comparable\n  SELECT * FROM r\n  WHERE hours >= EXTRACT(epoch FROM $__timeTo()::timestamptz - $__timeFrom()::timestamptz) / 3600 / 2\n), best AS (\n  SELECT DISTINCT ON (s.symbol) s.symbol, l.exchange AS long_on, l.apr AS long_apr, s.exchange AS short_on, s.apr AS short_apr,\n    s.apr - l.apr AS diff, 2 * (s.taker_fee + l.taker_fee) * 10000 AS fees\n  FROM c s JOIN c l ON l.symbol = s.symbol AND l.exchange <> s.exchange\n  ORDER BY s.symbol, s.apr - l.apr DESC\n)\nSELECT symbol AS \"Symbol\", long_on AS \"Long on\", long_apr AS \"Long APR\", short_on AS \"Short on\", short_apr AS \"Short APR\",\n  diff AS \"Difference (APR)\", fees AS \"Round-trip fees (bps)\", fees / NULLIF(diff * 100 / 365, 0) AS \"Days to cover fees\"\nFROM best WHERE diff > 0 ORDER BY diff DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open ${__value.text}",
+                    "url": "/d/perps-symbol-funding?var-symbol=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Difference (APR)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-red",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 5
+                    },
+                    {
+                      "color": "orange",
+                      "value": 10
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 25
+                    },
+                    {
+                      "color": "green",
+                      "value": 50
+                    },
+                    {
+                      "color": "dark-green",
+                      "value": 100
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "(Long|Short) APR"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "Days.*|Round.*"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "id": 1,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 15
+      }
+    },
+    {
+      "type": "table",
+      "title": "Average funding APR by market",
+      "description": "Settled rates only. Orange and red: longs pay shorts. Green: shorts pay longs.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS (\n  SELECT e.name AS exchange, e.taker_fee, f.symbol, SUM(f.rate) / SUM(f.funding_interval_hours) * 8760 * 100 AS apr, SUM(f.funding_interval_hours) AS hours\n  FROM funding_rates f\n  JOIN exchanges e ON e.id = f.exchange_id\n  WHERE $__timeFilter(f.ts) AND e.name IN ($exchanges)\n  GROUP BY 1, 2, 3\n)\nSELECT symbol AS \"Symbol\", exchange AS \"Exchange\", apr AS value FROM r ORDER BY symbol, exchange"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "rowField": "Symbol",
+            "columnField": "Exchange",
+            "valueField": "value",
+            "emptyValue": "null"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "color-background",
+              "mode": "gradient"
+            },
+            "filterable": false
+          },
+          "unit": "percent",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "dark-green",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": -25
+              },
+              {
+                "color": "transparent",
+                "value": -5
+              },
+              {
+                "color": "orange",
+                "value": 5
+              },
+              {
+                "color": "red",
+                "value": 25
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "",
+                  "color": "transparent",
+                  "index": 0
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol\\Exchange"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Symbol"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open ${__value.text}",
+                    "url": "/d/perps-symbol-funding?var-symbol=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol\\Exchange"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Symbol"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto"
+                }
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 95
+              },
+              {
+                "id": "unit",
+                "value": "string"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "hyperliquid"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 100
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "id": 2,
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 24,
+        "h": 20
+      }
+    },
+    {
+      "type": "table",
+      "title": "By exchange",
+      "description": "Longs pay: share of settlements with a positive rate. A low number of settlements means the exchange has little history.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT e.name AS \"Exchange\", COUNT(DISTINCT f.symbol) AS \"Symbols\", STRING_AGG(DISTINCT f.funding_interval_hours || 'h', ', ') AS \"Intervals\",\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY f.rate_1h) * 876000 AS \"Median APR\", PERCENTILE_CONT(0.05) WITHIN GROUP (ORDER BY f.rate_1h) * 876000 AS \"P5 APR\", PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY f.rate_1h) * 876000 AS \"P95 APR\",\n  AVG((f.rate > 0)::int) * 100 AS \"Longs pay\", COUNT(*) AS \"Settlements\", MAX(f.ts) AS \"Latest\"\nFROM funding_rates f\nJOIN exchanges e ON e.id = f.exchange_id\nWHERE $__timeFilter(f.ts) AND e.name IN ($exchanges)\nGROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*APR"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-green",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": -25
+                    },
+                    {
+                      "color": "transparent",
+                      "value": -5
+                    },
+                    {
+                      "color": "orange",
+                      "value": 5
+                    },
+                    {
+                      "color": "red",
+                      "value": 25
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Longs pay"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#3987e5"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Settlements"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "locale"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "id": 3,
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 24,
+        "h": 14
+      }
+    }
+  ]
+}

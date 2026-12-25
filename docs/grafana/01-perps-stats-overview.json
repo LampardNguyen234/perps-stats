@@ -1,486 +1,901 @@
 {
-  "annotations": {
-    "list": [
-      {
-        "builtIn": 1,
-        "datasource": {
-          "type": "grafana",
-          "uid": "-- Grafana --"
-        },
-        "enable": true,
-        "hide": true,
-        "iconColor": "rgba(0, 211, 255, 1)",
-        "name": "Annotations & Alerts",
-        "type": "dashboard"
-      }
-    ]
-  },
-  "editable": true,
-  "fiscalYearStartMonth": 0,
-  "graphTooltip": 0,
-  "id": 112,
-  "links": [],
-  "panels": [
-    {
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 41,
-      "panels": [],
-      "title": "Overview",
-      "type": "row"
-    },
-    {
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "ffqjx58zv5qf4d"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "custom": {
-            "align": "auto",
-            "cellOptions": {
-              "type": "auto"
-            },
-            "footer": {
-              "reducers": []
-            },
-            "inspect": false,
-            "minWidth": 50
-          },
-          "decimals": 2,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "dark-red",
-                "value": 0
-              }
-            ]
-          },
-          "unit": "currencyUSD"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byType",
-              "options": "number"
-            },
-            "properties": [
-              {
-                "id": "thresholds",
-                "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "dark-red",
-                      "value": 0
-                    },
-                    {
-                      "color": "semi-dark-red",
-                      "value": 100000
-                    },
-                    {
-                      "color": "red",
-                      "value": 200000
-                    },
-                    {
-                      "color": "orange",
-                      "value": 500000
-                    },
-                    {
-                      "color": "dark-yellow",
-                      "value": 1000000
-                    },
-                    {
-                      "color": "yellow",
-                      "value": 2000000
-                    },
-                    {
-                      "color": "super-light-yellow",
-                      "value": 5000000
-                    },
-                    {
-                      "color": "light-green",
-                      "value": 10000000
-                    },
-                    {
-                      "color": "green",
-                      "value": 20000000
-                    },
-                    {
-                      "color": "semi-dark-green",
-                      "value": 50000000
-                    },
-                    {
-                      "color": "dark-green",
-                      "value": 100000000
-                    }
-                  ]
-                }
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "mode": "gradient",
-                  "type": "color-background"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Symbol\\Exchange"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 145
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 11,
-        "w": 24,
-        "x": 0,
-        "y": 1
-      },
-      "id": 40,
-      "options": {
-        "cellHeight": "sm",
-        "enablePagination": false,
-        "showHeader": true,
-        "sortBy": [
-          {
-            "desc": true,
-            "displayName": "risex"
-          }
-        ]
-      },
-      "pluginVersion": "12.3.3",
-      "targets": [
-        {
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "ffqjx58zv5qf4d"
-          },
-          "editorMode": "code",
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT\n    t.symbol AS \"Symbol\",\n    e.name AS \"Exchange\",\n    PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY t.turnover_24h) AS \"Median Volume\"\n  FROM tickers t\n  JOIN exchanges e ON e.id = t.exchange_id\n  WHERE\n    t.ts BETWEEN $__timeFrom() AND $__timeTo()\n    AND e.name IN ($exchanges)\n    AND t.turnover_24h > 0\n  GROUP BY t.symbol, e.name\n  ORDER BY t.symbol, e.name",
-          "refId": "A",
-          "sql": {
-            "columns": [
-              {
-                "parameters": [],
-                "type": "function"
-              }
-            ],
-            "groupBy": [
-              {
-                "property": {
-                  "type": "string"
-                },
-                "type": "groupBy"
-              }
-            ],
-            "limit": 50
-          }
-        }
-      ],
-      "title": "Volume Summary",
-      "transformations": [
-        {
-          "id": "groupingToMatrix",
-          "options": {
-            "columnField": "Exchange",
-            "emptyValue": "zero",
-            "rowField": "Symbol",
-            "valueField": "Median Volume"
-          }
-        }
-      ],
-      "transparent": true,
-      "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "ffqjx58zv5qf4d"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "custom": {
-            "align": "auto",
-            "cellOptions": {
-              "type": "auto"
-            },
-            "footer": {
-              "reducers": []
-            },
-            "inspect": false,
-            "minWidth": 50
-          },
-          "decimals": 2,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "dark-red",
-                "value": 0
-              }
-            ]
-          },
-          "unit": "currencyUSD"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byType",
-              "options": "number"
-            },
-            "properties": [
-              {
-                "id": "thresholds",
-                "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "dark-red",
-                      "value": 0
-                    },
-                    {
-                      "color": "semi-dark-red",
-                      "value": 100000
-                    },
-                    {
-                      "color": "red",
-                      "value": 200000
-                    },
-                    {
-                      "color": "orange",
-                      "value": 500000
-                    },
-                    {
-                      "color": "dark-yellow",
-                      "value": 1000000
-                    },
-                    {
-                      "color": "yellow",
-                      "value": 2000000
-                    },
-                    {
-                      "color": "super-light-yellow",
-                      "value": 5000000
-                    },
-                    {
-                      "color": "light-green",
-                      "value": 10000000
-                    },
-                    {
-                      "color": "green",
-                      "value": 20000000
-                    },
-                    {
-                      "color": "semi-dark-green",
-                      "value": 50000000
-                    },
-                    {
-                      "color": "dark-green",
-                      "value": 100000000
-                    }
-                  ]
-                }
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "mode": "gradient",
-                  "type": "color-background"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Symbol\\Exchange"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 145
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 10,
-        "w": 24,
-        "x": 0,
-        "y": 12
-      },
-      "id": 42,
-      "options": {
-        "cellHeight": "sm",
-        "enablePagination": false,
-        "showHeader": true,
-        "sortBy": [
-          {
-            "desc": true,
-            "displayName": "risex"
-          }
-        ]
-      },
-      "pluginVersion": "12.3.3",
-      "targets": [
-        {
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "ffqjx58zv5qf4d"
-          },
-          "editorMode": "code",
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT\n    t.symbol AS \"Symbol\",\n    e.name AS \"Exchange\",\n    PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY t.open_interest_notional) AS \"Median Volume\"\n  FROM tickers t\n  JOIN exchanges e ON e.id = t.exchange_id\n  WHERE\n    t.ts BETWEEN $__timeFrom() AND $__timeTo()\n    AND e.name IN ($exchanges)\n    AND t.turnover_24h > 0\n  GROUP BY t.symbol, e.name\n  ORDER BY t.symbol, e.name",
-          "refId": "A",
-          "sql": {
-            "columns": [
-              {
-                "parameters": [],
-                "type": "function"
-              }
-            ],
-            "groupBy": [
-              {
-                "property": {
-                  "type": "string"
-                },
-                "type": "groupBy"
-              }
-            ],
-            "limit": 50
-          }
-        }
-      ],
-      "title": "OI Summary",
-      "transformations": [
-        {
-          "id": "groupingToMatrix",
-          "options": {
-            "columnField": "Exchange",
-            "emptyValue": "zero",
-            "rowField": "Symbol",
-            "valueField": "Median Volume"
-          }
-        }
-      ],
-      "transparent": true,
-      "type": "table"
-    }
-  ],
-  "preload": false,
-  "schemaVersion": 42,
+  "uid": "perps-overview",
+  "title": "01. Perps Markets Overview",
   "tags": [
-    "perps",
-    "exchange"
+    "perps-stats",
+    "overview"
   ],
-  "templating": {
-    "list": [
-      {
-        "allowCustomValue": false,
-        "current": {
-          "text": "All",
-          "value": [
-            "$__all"
-          ]
-        },
-        "datasource": {
-          "type": "grafana-postgresql-datasource",
-          "uid": "ffqjx58zv5qf4d"
-        },
-        "definition": "SELECT DISTINCT(name) FROM exchanges ORDER BY name;",
-        "description": "The list of interested exchanges",
-        "includeAll": true,
-        "label": "Exchanges",
-        "multi": true,
-        "name": "exchanges",
-        "options": [],
-        "query": "SELECT DISTINCT(name) FROM exchanges ORDER BY name;",
-        "refresh": 1,
-        "regex": "",
-        "type": "query"
-      },
-      {
-        "allowCustomValue": false,
-        "current": {
-          "text": "AERO",
-          "value": "AERO"
-        },
-        "datasource": {
-          "type": "grafana-postgresql-datasource",
-          "uid": "ffqjx58zv5qf4d"
-        },
-        "definition": "SELECT DISTINCT(symbol) FROM tickers\nWHERE ts > timestamp '2026-06-01 00:00:00.000000 +00:00'\nORDER BY symbol;",
-        "description": "The symbol to analyze",
-        "label": "Symbol",
-        "name": "symbol",
-        "options": [],
-        "query": "SELECT DISTINCT(symbol) FROM tickers\nWHERE ts > timestamp '2026-06-01 00:00:00.000000 +00:00'\nORDER BY symbol;",
-        "refresh": 1,
-        "regex": "",
-        "type": "query"
-      },
-      {
-        "allowCustomValue": false,
-        "current": {
-          "text": "true",
-          "value": "true"
-        },
-        "description": "Whether to apply fees",
-        "includeAll": false,
-        "label": "WithFees",
-        "name": "withFees",
-        "options": [
-          {
-            "selected": true,
-            "text": "true",
-            "value": "true"
-          },
-          {
-            "selected": false,
-            "text": "false",
-            "value": "false"
-          }
-        ],
-        "query": "true,false",
-        "type": "custom"
-      }
-    ]
-  },
+  "schemaVersion": 42,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "timezone": "utc",
+  "refresh": "",
   "time": {
-    "from": "now-12h",
+    "from": "now-24h",
     "to": "now"
   },
   "timepicker": {},
-  "timezone": "browser",
-  "title": "01. Perps Markets Overview",
-  "uid": "perps-stats",
-  "version": 43
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": [
+      {
+        "type": "datasource",
+        "name": "datasource",
+        "label": "Data source",
+        "query": "grafana-postgresql-datasource",
+        "refresh": 1,
+        "regex": "/^perps-stats$/",
+        "multi": false,
+        "includeAll": false,
+        "options": [],
+        "current": {},
+        "hide": 2,
+        "description": "Always the data source named perps-stats"
+      },
+      {
+        "type": "query",
+        "name": "exchanges",
+        "label": "Exchanges",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${datasource}"
+        },
+        "query": "SELECT name FROM exchanges ORDER BY name",
+        "definition": "SELECT name FROM exchanges ORDER BY name",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "regex": "",
+        "sort": 0,
+        "options": [],
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Perps dashboards",
+      "tags": [
+        "perps-stats"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "icon": "external link",
+      "tooltip": "",
+      "url": ""
+    }
+  ],
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Selected exchanges",
+      "description": "Totals of the per-market medians in the time range. Only collected symbols count, not everything an exchange lists.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH m AS (  -- median per market first, so a missed cycle does not shift the totals\n  SELECT e.name AS exchange, t.symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY t.turnover_24h) AS volume, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY t.open_interest_notional) AS oi\n  FROM tickers t\n  JOIN exchanges e ON e.id = t.exchange_id\n  WHERE $__timeFilter(t.ts) AND e.name IN ($exchanges)\n  GROUP BY 1, 2\n)\nSELECT SUM(volume) AS \"24h volume\", SUM(oi) AS \"Open interest\", COUNT(DISTINCT exchange) AS \"Exchanges\", COUNT(DISTINCT symbol) AS \"Symbols\", COUNT(*) AS \"Markets\" FROM m"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "Exchanges|Symbols|Markets"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "auto",
+        "justifyMode": "center"
+      },
+      "id": 1,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 4
+      }
+    },
+    {
+      "type": "barchart",
+      "title": "24h volume by exchange",
+      "description": "",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH m AS (  -- median per market first, so a missed cycle does not shift the totals\n  SELECT e.name AS exchange, t.symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY t.turnover_24h) AS volume, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY t.open_interest_notional) AS oi\n  FROM tickers t\n  JOIN exchanges e ON e.id = t.exchange_id\n  WHERE $__timeFilter(t.ts) AND e.name IN ($exchanges)\n  GROUP BY 1, 2\n)\nSELECT exchange AS \"Exchange\", SUM(volume) AS \"USD\" FROM m GROUP BY 1 ORDER BY 2 DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "axisLabel": ""
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "dark-red",
+                "value": null
+              },
+              {
+                "color": "semi-dark-red",
+                "value": 1000000.0
+              },
+              {
+                "color": "red",
+                "value": 2000000.0
+              },
+              {
+                "color": "orange",
+                "value": 5000000.0
+              },
+              {
+                "color": "dark-yellow",
+                "value": 10000000.0
+              },
+              {
+                "color": "yellow",
+                "value": 20000000.0
+              },
+              {
+                "color": "super-light-yellow",
+                "value": 50000000.0
+              },
+              {
+                "color": "light-green",
+                "value": 100000000.0
+              },
+              {
+                "color": "green",
+                "value": 200000000.0
+              },
+              {
+                "color": "semi-dark-green",
+                "value": 500000000.0
+              },
+              {
+                "color": "dark-green",
+                "value": 1000000000.0
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Exchange"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "xField": "Exchange",
+        "orientation": "horizontal",
+        "barWidth": 0.8,
+        "groupWidth": 0.8,
+        "barRadius": 0.1,
+        "showValue": "auto",
+        "stacking": "none",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "id": 2,
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 12
+      }
+    },
+    {
+      "type": "barchart",
+      "title": "Open interest by exchange",
+      "description": "",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH m AS (  -- median per market first, so a missed cycle does not shift the totals\n  SELECT e.name AS exchange, t.symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY t.turnover_24h) AS volume, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY t.open_interest_notional) AS oi\n  FROM tickers t\n  JOIN exchanges e ON e.id = t.exchange_id\n  WHERE $__timeFilter(t.ts) AND e.name IN ($exchanges)\n  GROUP BY 1, 2\n)\nSELECT exchange AS \"Exchange\", SUM(oi) AS \"USD\" FROM m GROUP BY 1 ORDER BY 2 DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "axisLabel": ""
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "dark-red",
+                "value": null
+              },
+              {
+                "color": "semi-dark-red",
+                "value": 1000000.0
+              },
+              {
+                "color": "red",
+                "value": 2000000.0
+              },
+              {
+                "color": "orange",
+                "value": 5000000.0
+              },
+              {
+                "color": "dark-yellow",
+                "value": 10000000.0
+              },
+              {
+                "color": "yellow",
+                "value": 20000000.0
+              },
+              {
+                "color": "super-light-yellow",
+                "value": 50000000.0
+              },
+              {
+                "color": "light-green",
+                "value": 100000000.0
+              },
+              {
+                "color": "green",
+                "value": 200000000.0
+              },
+              {
+                "color": "semi-dark-green",
+                "value": 500000000.0
+              },
+              {
+                "color": "dark-green",
+                "value": 1000000000.0
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Exchange"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "xField": "Exchange",
+        "orientation": "horizontal",
+        "barWidth": 0.8,
+        "groupWidth": 0.8,
+        "barRadius": 0.1,
+        "showValue": "auto",
+        "stacking": "none",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "id": 3,
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 12
+      }
+    },
+    {
+      "type": "table",
+      "title": "Markets",
+      "description": "Top: the exchange with the most volume or open interest in that market, and its share of the selected exchanges. Click a symbol to compare exchanges.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH m AS (  -- median per market first, so a missed cycle does not shift the totals\n  SELECT e.name AS exchange, t.symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY t.turnover_24h) AS volume, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY t.open_interest_notional) AS oi\n  FROM tickers t\n  JOIN exchanges e ON e.id = t.exchange_id\n  WHERE $__timeFilter(t.ts) AND e.name IN ($exchanges)\n  GROUP BY 1, 2\n)\nSELECT\n  symbol AS \"Symbol\",\n  COUNT(*) AS \"Exchanges\",\n  SUM(volume) AS \"24h volume\",\n  (ARRAY_AGG(exchange ORDER BY volume DESC) FILTER (WHERE volume > 0))[1] AS \"Top by volume\",\n  MAX(volume) / NULLIF(SUM(volume), 0) * 100 AS \"Share of volume\",\n  SUM(oi) AS \"Open interest\",\n  (ARRAY_AGG(exchange ORDER BY oi DESC) FILTER (WHERE oi > 0))[1] AS \"Top by OI\",\n  MAX(oi) / NULLIF(SUM(oi), 0) * 100 AS \"Share of OI\",\n  SUM(volume) / NULLIF(SUM(oi), 0) AS \"Volume / OI\"\nFROM m GROUP BY 1 ORDER BY 3 DESC NULLS LAST"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open ${__value.text}",
+                    "url": "/d/perps-symbol-market?var-symbol=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "24h volume|Open interest"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Volume / OI"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "Share of .*"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#3987e5"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "id": 4,
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 12
+      }
+    },
+    {
+      "type": "table",
+      "title": "24h volume by market",
+      "description": "Median in the time range. Empty: not collected on that exchange.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH m AS (  -- median per market first, so a missed cycle does not shift the totals\n  SELECT e.name AS exchange, t.symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY t.turnover_24h) AS volume, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY t.open_interest_notional) AS oi\n  FROM tickers t\n  JOIN exchanges e ON e.id = t.exchange_id\n  WHERE $__timeFilter(t.ts) AND e.name IN ($exchanges)\n  GROUP BY 1, 2\n)\nSELECT symbol AS \"Symbol\", exchange AS \"Exchange\", volume AS value FROM m ORDER BY SUM(volume) OVER (PARTITION BY symbol) DESC, 1, 2"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "rowField": "Symbol",
+            "columnField": "Exchange",
+            "valueField": "value",
+            "emptyValue": "null"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "color-background",
+              "mode": "gradient"
+            },
+            "filterable": false
+          },
+          "unit": "currencyUSD",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "dark-red",
+                "value": null
+              },
+              {
+                "color": "semi-dark-red",
+                "value": 100000.0
+              },
+              {
+                "color": "red",
+                "value": 200000.0
+              },
+              {
+                "color": "orange",
+                "value": 500000.0
+              },
+              {
+                "color": "dark-yellow",
+                "value": 1000000.0
+              },
+              {
+                "color": "yellow",
+                "value": 2000000.0
+              },
+              {
+                "color": "super-light-yellow",
+                "value": 5000000.0
+              },
+              {
+                "color": "light-green",
+                "value": 10000000.0
+              },
+              {
+                "color": "green",
+                "value": 20000000.0
+              },
+              {
+                "color": "semi-dark-green",
+                "value": 50000000.0
+              },
+              {
+                "color": "dark-green",
+                "value": 100000000.0
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "",
+                  "color": "transparent",
+                  "index": 0
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol\\Exchange"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Symbol"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open ${__value.text}",
+                    "url": "/d/perps-symbol-market?var-symbol=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol\\Exchange"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Symbol"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto"
+                }
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 95
+              },
+              {
+                "id": "unit",
+                "value": "string"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "hyperliquid"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 100
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "id": 5,
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 24,
+        "h": 16
+      }
+    },
+    {
+      "type": "table",
+      "title": "Open interest by market",
+      "description": "Median in the time range.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH m AS (  -- median per market first, so a missed cycle does not shift the totals\n  SELECT e.name AS exchange, t.symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY t.turnover_24h) AS volume, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY t.open_interest_notional) AS oi\n  FROM tickers t\n  JOIN exchanges e ON e.id = t.exchange_id\n  WHERE $__timeFilter(t.ts) AND e.name IN ($exchanges)\n  GROUP BY 1, 2\n)\nSELECT symbol AS \"Symbol\", exchange AS \"Exchange\", oi AS value FROM m ORDER BY SUM(oi) OVER (PARTITION BY symbol) DESC, 1, 2"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "rowField": "Symbol",
+            "columnField": "Exchange",
+            "valueField": "value",
+            "emptyValue": "null"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "color-background",
+              "mode": "gradient"
+            },
+            "filterable": false
+          },
+          "unit": "currencyUSD",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "dark-red",
+                "value": null
+              },
+              {
+                "color": "semi-dark-red",
+                "value": 100000.0
+              },
+              {
+                "color": "red",
+                "value": 200000.0
+              },
+              {
+                "color": "orange",
+                "value": 500000.0
+              },
+              {
+                "color": "dark-yellow",
+                "value": 1000000.0
+              },
+              {
+                "color": "yellow",
+                "value": 2000000.0
+              },
+              {
+                "color": "super-light-yellow",
+                "value": 5000000.0
+              },
+              {
+                "color": "light-green",
+                "value": 10000000.0
+              },
+              {
+                "color": "green",
+                "value": 20000000.0
+              },
+              {
+                "color": "semi-dark-green",
+                "value": 50000000.0
+              },
+              {
+                "color": "dark-green",
+                "value": 100000000.0
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "",
+                  "color": "transparent",
+                  "index": 0
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol\\Exchange"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Symbol"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open ${__value.text}",
+                    "url": "/d/perps-symbol-market?var-symbol=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol\\Exchange"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Symbol"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto"
+                }
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 95
+              },
+              {
+                "id": "unit",
+                "value": "string"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "hyperliquid"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 100
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "id": 6,
+      "gridPos": {
+        "x": 0,
+        "y": 44,
+        "w": 24,
+        "h": 16
+      }
+    }
+  ]
 }

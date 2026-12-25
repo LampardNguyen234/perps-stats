@@ -1,512 +1,627 @@
 {
+  "uid": "perps-liquidity",
+  "title": "03. Perps Liquidity & Execution",
+  "tags": [
+    "perps-stats",
+    "market"
+  ],
+  "schemaVersion": 42,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "timezone": "utc",
+  "refresh": "",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timepicker": {},
   "annotations": {
+    "list": []
+  },
+  "templating": {
     "list": [
       {
-        "builtIn": 1,
+        "type": "datasource",
+        "name": "datasource",
+        "label": "Data source",
+        "query": "grafana-postgresql-datasource",
+        "refresh": 1,
+        "regex": "/^perps-stats$/",
+        "multi": false,
+        "includeAll": false,
+        "options": [],
+        "current": {},
+        "hide": 2,
+        "description": "Always the data source named perps-stats"
+      },
+      {
+        "type": "query",
+        "name": "exchange",
+        "label": "Exchange",
         "datasource": {
-          "type": "grafana",
-          "uid": "-- Grafana --"
+          "type": "grafana-postgresql-datasource",
+          "uid": "${datasource}"
         },
-        "enable": true,
-        "hide": true,
-        "iconColor": "rgba(0, 211, 255, 1)",
-        "name": "Annotations & Alerts",
-        "type": "dashboard"
+        "query": "SELECT name FROM exchanges ORDER BY name",
+        "definition": "SELECT name FROM exchanges ORDER BY name",
+        "refresh": 2,
+        "multi": false,
+        "includeAll": false,
+        "regex": "",
+        "sort": 0,
+        "options": [],
+        "current": {
+          "text": "binance",
+          "value": "binance"
+        }
+      },
+      {
+        "type": "query",
+        "name": "symbol",
+        "label": "Symbol",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${datasource}"
+        },
+        "query": "SELECT DISTINCT symbol FROM liquidity_depth WHERE $__timeFilter(ts) ORDER BY symbol",
+        "definition": "SELECT DISTINCT symbol FROM liquidity_depth WHERE $__timeFilter(ts) ORDER BY symbol",
+        "refresh": 2,
+        "multi": false,
+        "includeAll": false,
+        "regex": "",
+        "sort": 0,
+        "options": [],
+        "current": {
+          "text": "BTC",
+          "value": "BTC"
+        }
       }
     ]
   },
-  "editable": true,
-  "fiscalYearStartMonth": 0,
-  "graphTooltip": 0,
-  "links": [],
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Perps dashboards",
+      "tags": [
+        "perps-stats"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "icon": "external link",
+      "tooltip": "",
+      "url": ""
+    }
+  ],
   "panels": [
     {
+      "type": "row",
+      "title": "Order book",
       "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
       "panels": [],
-      "title": "Liquidity Depth",
-      "type": "row"
+      "id": 1,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      }
     },
     {
+      "type": "timeseries",
+      "title": "Depth around mid, bid + ask",
+      "description": "Median USD resting within each distance from mid.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
-        "uid": "ffqjx58zv5qf4d"
+        "uid": "${datasource}"
       },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT\n  $__timeGroupAlias(l.ts, $__interval),\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY l.bid_1bps + l.ask_1bps) AS \"1 bps\",\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY l.bid_2_5bps + l.ask_2_5bps) AS \"2.5 bps\",\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY l.bid_5bps + l.ask_5bps) AS \"5 bps\",\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY l.bid_10bps + l.ask_10bps) AS \"10 bps\",\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY l.bid_20bps + l.ask_20bps) AS \"20 bps\"\nFROM liquidity_depth l\nJOIN exchanges e ON e.id = l.exchange_id\nWHERE $__timeFilter(l.ts) AND e.name = '$exchange' AND l.symbol = '$symbol'\nGROUP BY 1\nORDER BY 1"
+        }
+      ],
+      "interval": "2m",
+      "maxDataPoints": 300,
       "fieldConfig": {
         "defaults": {
+          "unit": "currencyUSD",
           "color": {
-            "mode": "palette-classic-by-name"
+            "mode": "palette-classic"
           },
           "custom": {
-            "axisBorderShow": false,
-            "axisCenteredZero": false,
-            "axisColorMode": "text",
-            "axisGridShow": false,
-            "axisLabel": "Liquidity",
-            "axisPlacement": "auto",
-            "barAlignment": 0,
-            "barWidthFactor": 0.6,
             "drawStyle": "line",
+            "lineWidth": 2,
             "fillOpacity": 0,
-            "gradientMode": "none",
-            "hideFrom": {
-              "legend": false,
-              "tooltip": false,
-              "viz": false
-            },
-            "insertNulls": false,
-            "lineInterpolation": "smooth",
-            "lineStyle": {
-              "fill": "solid"
-            },
-            "lineWidth": 1,
-            "pointSize": 2,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": 3600000,
             "scaleDistribution": {
               "type": "linear"
             },
-            "showPoints": "always",
-            "showValues": false,
-            "spanNulls": 3600000,
             "stacking": {
-              "group": "A",
-              "mode": "none"
+              "mode": "none",
+              "group": "A"
             },
+            "axisLabel": "",
             "thresholdsStyle": {
               "mode": "off"
             }
-          },
-          "decimals": 2,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": 0
-              },
-              {
-                "color": "red",
-                "value": 80
-              }
-            ]
-          },
-          "unit": "currencyUSD"
+          }
         },
         "overrides": []
       },
-      "gridPos": {
-        "h": 10,
-        "w": 16,
-        "x": 0,
-        "y": 1
-      },
-      "id": 2,
       "options": {
         "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
           "calcs": [
             "mean",
             "median",
-            "stdDev",
-            "lastNotNull"
+            "p5",
+            "p1",
+            "min",
+            "stdDev"
           ],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true
+          "sortBy": "Median",
+          "sortDesc": true
         },
         "tooltip": {
-          "hideZeros": false,
           "mode": "multi",
           "sort": "desc"
         }
       },
-      "pluginVersion": "12.3.3",
-      "targets": [
-        {
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "ffqjx58zv5qf4d"
-          },
-          "editorMode": "code",
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "WITH params AS (\n  SELECT\n    CASE\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '180 days' THEN 604800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '7 days' THEN 3600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '1 day' THEN 1800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '12 hours' THEN 900\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '6 hours' THEN 600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '3 hours' THEN 300\n      ELSE 60\n    END AS epoch\n)\n\nSELECT\n  to_timestamp(floor(extract(epoch FROM ld.ts) / p.epoch) * p.epoch) AS time,\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ld.bid_1bps + ld.ask_1bps) AS \"1 bps\",\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ld.bid_2_5bps + ld.ask_2_5bps) AS \"2.5 bps\",\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ld.bid_5bps + ld.ask_5bps) AS \"5 bps\",\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ld.bid_10bps + ld.ask_10bps) AS \"10 bps\",\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ld.bid_20bps + ld.ask_20bps) AS \"20 bps / TOTAL\"\nFROM liquidity_depth ld\nJOIN exchanges e ON e.id = ld.exchange_id\nCROSS JOIN params p\nWHERE\n  ld.ts BETWEEN $__timeFrom() AND $__timeTo()\n  AND ld.symbol = '$symbol'\n  AND e.name = '$exchange'\nGROUP BY 1\nORDER BY 1",
-          "refId": "A",
-          "sql": {
-            "columns": [
-              {
-                "parameters": [],
-                "type": "function"
-              }
-            ],
-            "groupBy": [
-              {
-                "property": {
-                  "type": "string"
-                },
-                "type": "groupBy"
-              }
-            ],
-            "limit": 50
-          }
-        }
-      ],
-      "title": "Liquidity Depth Over Time (bid+ask notional)",
-      "transparent": true,
-      "type": "timeseries",
-      "description": "Combined bid+ask notional available within each bps band of mid-price. 20bps column is the widest depth measured (no unbounded total)"
+      "id": 2,
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 12,
+        "h": 12
+      }
     },
     {
+      "type": "timeseries",
+      "title": "Spread (bps)",
+      "description": "",
       "datasource": {
         "type": "grafana-postgresql-datasource",
-        "uid": "ffqjx58zv5qf4d"
+        "uid": "${datasource}"
       },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT\n  $__timeGroupAlias(o.ts, $__interval),\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (o.best_ask - o.best_bid) / ((o.best_ask + o.best_bid) / 2) * 10000) AS \"Median\", PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY (o.best_ask - o.best_bid) / ((o.best_ask + o.best_bid) / 2) * 10000) AS \"P95\"\nFROM orderbooks o\nJOIN exchanges e ON e.id = o.exchange_id\nWHERE $__timeFilter(o.ts) AND e.name = '$exchange' AND o.symbol = '$symbol'\nGROUP BY 1\nORDER BY 1"
+        }
+      ],
+      "interval": "2m",
+      "maxDataPoints": 300,
       "fieldConfig": {
         "defaults": {
+          "unit": "none",
           "color": {
-            "mode": "palette-classic-by-name"
+            "mode": "palette-classic"
           },
           "custom": {
-            "axisBorderShow": false,
-            "axisCenteredZero": false,
-            "axisColorMode": "text",
-            "axisGridShow": false,
-            "axisLabel": "Spread (bps)",
-            "axisPlacement": "auto",
-            "barAlignment": 0,
-            "barWidthFactor": 0.6,
             "drawStyle": "line",
+            "lineWidth": 2,
             "fillOpacity": 0,
-            "gradientMode": "none",
-            "hideFrom": {
-              "legend": false,
-              "tooltip": false,
-              "viz": false
-            },
-            "insertNulls": false,
-            "lineInterpolation": "smooth",
-            "lineStyle": {
-              "fill": "solid"
-            },
-            "lineWidth": 1,
-            "pointSize": 2,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": 3600000,
             "scaleDistribution": {
               "type": "linear"
             },
-            "showPoints": "always",
-            "showValues": false,
-            "spanNulls": 3600000,
             "stacking": {
-              "group": "A",
-              "mode": "none"
+              "mode": "none",
+              "group": "A"
             },
+            "axisLabel": "",
             "thresholdsStyle": {
               "mode": "off"
             }
           },
           "decimals": 3,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": 0
-              },
-              {
-                "color": "red",
-                "value": 80
-              }
-            ]
-          },
-          "unit": "none"
+          "min": 0
         },
         "overrides": []
       },
-      "gridPos": {
-        "h": 10,
-        "w": 8,
-        "x": 16,
-        "y": 1
-      },
-      "id": 3,
       "options": {
         "legend": {
-          "calcs": [
-            "min",
-            "mean",
-            "median",
-            "p95",
-            "max",
-            "stdDev"
-          ],
           "displayMode": "table",
           "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "hideZeros": false,
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "pluginVersion": "12.3.3",
-      "targets": [
-        {
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "ffqjx58zv5qf4d"
-          },
-          "editorMode": "code",
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "WITH params AS (\n  SELECT\n    CASE\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '180 days' THEN 604800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '7 days' THEN 3600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '1 day' THEN 1800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '12 hours' THEN 900\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '6 hours' THEN 600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '3 hours' THEN 300\n      ELSE 60\n    END AS epoch\n)\n\nSELECT\n  to_timestamp(floor(extract(epoch FROM ob.ts) / p.epoch) * p.epoch) AS time,\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ob.spread_bps) AS \"Spread (bps)\"\nFROM orderbooks ob\nJOIN exchanges e ON e.id = ob.exchange_id\nCROSS JOIN params p\nWHERE\n  ob.ts BETWEEN $__timeFrom() AND $__timeTo()\n  AND ob.symbol = '$symbol'\n  AND e.name = '$exchange'\nGROUP BY 1\nORDER BY 1",
-          "refId": "A",
-          "sql": {
-            "columns": [
-              {
-                "parameters": [],
-                "type": "function"
-              }
-            ],
-            "groupBy": [
-              {
-                "property": {
-                  "type": "string"
-                },
-                "type": "groupBy"
-              }
-            ],
-            "limit": 50
-          }
-        }
-      ],
-      "title": "Orderbook Spread Over Time (bps)",
-      "transparent": true,
-      "type": "timeseries"
-    },
-    {
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 11
-      },
-      "id": 4,
-      "panels": [],
-      "title": "Slippage by Trade Size",
-      "type": "row"
-    },
-    {
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "ffqjx58zv5qf4d"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic-by-name"
-          },
-          "custom": {
-            "axisBorderShow": false,
-            "axisCenteredZero": false,
-            "axisColorMode": "text",
-            "axisGridShow": false,
-            "axisLabel": "Slippage (bps)",
-            "axisPlacement": "auto",
-            "barAlignment": 0,
-            "barWidthFactor": 0.6,
-            "drawStyle": "line",
-            "fillOpacity": 0,
-            "gradientMode": "none",
-            "hideFrom": {
-              "legend": false,
-              "tooltip": false,
-              "viz": false
-            },
-            "insertNulls": false,
-            "lineInterpolation": "smooth",
-            "lineStyle": {
-              "fill": "solid"
-            },
-            "lineWidth": 1,
-            "pointSize": 2,
-            "scaleDistribution": {
-              "type": "linear"
-            },
-            "showPoints": "always",
-            "showValues": false,
-            "spanNulls": 3600000,
-            "stacking": {
-              "group": "A",
-              "mode": "none"
-            },
-            "thresholdsStyle": {
-              "mode": "off"
-            }
-          },
-          "decimals": 2,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": 0
-              },
-              {
-                "color": "red",
-                "value": 80
-              }
-            ]
-          },
-          "unit": "none"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 10,
-        "w": 24,
-        "x": 0,
-        "y": 12
-      },
-      "id": 5,
-      "options": {
-        "legend": {
+          "showLegend": true,
           "calcs": [
             "mean",
             "median",
             "p95",
             "p99",
-            "max"
+            "max",
+            "stdDev"
           ],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true
+          "sortBy": "Median",
+          "sortDesc": true
         },
         "tooltip": {
-          "hideZeros": false,
           "mode": "multi",
           "sort": "desc"
         }
       },
-      "pluginVersion": "12.3.3",
+      "id": 3,
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 12,
+        "h": 12
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Bid share of depth",
+      "description": "50% is balanced. Above: more resting bids than asks.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
       "targets": [
         {
+          "refId": "A",
           "datasource": {
             "type": "grafana-postgresql-datasource",
-            "uid": "ffqjx58zv5qf4d"
+            "uid": "${datasource}"
           },
           "editorMode": "code",
-          "format": "table",
           "rawQuery": true,
-          "rawSql": "WITH params AS (\n  SELECT\n    CASE\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '180 days' THEN 604800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '7 days' THEN 3600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '1 day' THEN 1800\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '12 hours' THEN 900\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '6 hours' THEN 600\n      WHEN $__timeTo()::timestamptz - $__timeFrom()::timestamptz >= INTERVAL '3 hours' THEN 300\n      ELSE 60\n    END AS epoch\n)\n\nSELECT\n  to_timestamp(floor(extract(epoch FROM s.ts) / p.epoch) * p.epoch) AS time,\n  s.trade_amount::text AS metric,\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (s.buy_slippage_bps + s.sell_slippage_bps) / 2) AS \"Slippage (bps)\"\nFROM slippage s\nJOIN exchanges e ON e.id = s.exchange_id\nCROSS JOIN params p\nWHERE\n  s.ts BETWEEN $__timeFrom() AND $__timeTo()\n  AND s.symbol = '$symbol'\n  AND e.name = '$exchange'\nGROUP BY 1, s.trade_amount\nORDER BY 1",
-          "refId": "A",
-          "sql": {
-            "columns": [
-              {
-                "parameters": [],
-                "type": "function"
-              }
-            ],
-            "groupBy": [
-              {
-                "property": {
-                  "type": "string"
-                },
-                "type": "groupBy"
-              }
-            ],
-            "limit": 50
-          }
+          "format": "time_series",
+          "rawSql": "SELECT\n  $__timeGroupAlias(l.ts, $__interval),\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY l.bid_5bps / NULLIF(l.bid_5bps + l.ask_5bps, 0) * 100) AS \"5 bps\",\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY l.bid_10bps / NULLIF(l.bid_10bps + l.ask_10bps, 0) * 100) AS \"10 bps\",\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY l.bid_20bps / NULLIF(l.bid_20bps + l.ask_20bps, 0) * 100) AS \"20 bps\"\nFROM liquidity_depth l\nJOIN exchanges e ON e.id = l.exchange_id\nWHERE $__timeFilter(l.ts) AND e.name = '$exchange' AND l.symbol = '$symbol'\nGROUP BY 1\nORDER BY 1"
         }
       ],
-      "title": "Median Slippage (bps) by Trade Size",
-      "transparent": true,
-      "type": "timeseries",
-      "description": "Average of buy/sell slippage in bps, grouped by the trade sizes actually recorded for this exchange/symbol",
-      "transformations": [
-        {
-          "id": "partitionByValues",
-          "options": {
-            "fields": [
-              "metric"
-            ],
-            "keepFields": true,
-            "naming": {
-              "asLabels": true
+      "interval": "2m",
+      "maxDataPoints": 300,
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": 3600000,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisLabel": "",
+            "thresholdsStyle": {
+              "mode": "off"
             }
-          }
-        }
-      ]
-    }
-  ],
-  "schemaVersion": 40,
-  "tags": [
-    "perps-stats",
-    "liquidity"
-  ],
-  "templating": {
-    "list": [
-      {
-        "allowCustomValue": false,
-        "current": {
-          "text": "risex",
-          "value": "risex"
+          },
+          "decimals": 0
         },
-        "datasource": {
-          "type": "grafana-postgresql-datasource",
-          "uid": "ffqjx58zv5qf4d"
-        },
-        "definition": "SELECT DISTINCT(name) FROM exchanges ORDER BY name;",
-        "description": "Exchange to analyze",
-        "includeAll": false,
-        "label": "Exchange",
-        "multi": false,
-        "name": "exchange",
-        "options": [],
-        "query": "SELECT DISTINCT(name) FROM exchanges ORDER BY name;",
-        "refresh": 1,
-        "regex": "",
-        "type": "query"
+        "overrides": []
       },
-      {
-        "allowCustomValue": false,
-        "current": {
-          "text": "XAU",
-          "value": "XAU"
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "median",
+            "p5",
+            "p95",
+            "min",
+            "max",
+            "stdDev"
+          ],
+          "sortBy": "Median",
+          "sortDesc": true
         },
-        "datasource": {
-          "type": "grafana-postgresql-datasource",
-          "uid": "ffqjx58zv5qf4d"
-        },
-        "definition": "SELECT DISTINCT(symbol) FROM tickers ORDER BY symbol;",
-        "description": "Symbol to analyze",
-        "includeAll": false,
-        "label": "Symbol",
-        "multi": false,
-        "name": "symbol",
-        "options": [],
-        "query": "SELECT DISTINCT(symbol) FROM tickers ORDER BY symbol;",
-        "refresh": 1,
-        "regex": "",
-        "type": "query"
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 4,
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 12,
+        "h": 11
       }
-    ]
-  },
-  "time": {
-    "from": "now-30d",
-    "to": "now"
-  },
-  "timepicker": {},
-  "timezone": "browser",
-  "title": "03. Perps Liquidity & Execution",
-  "uid": "perps-stats-liquidity-execution",
-  "version": 1
+    },
+    {
+      "type": "timeseries",
+      "title": "Book reach (bps from mid)",
+      "description": "How far the collected book extends. Below 20 bps, the wider depth levels are understated.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT\n  $__timeGroupAlias(l.ts, $__interval),\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY l.max_bid_bps) AS \"Bid\", PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY l.max_ask_bps) AS \"Ask\"\nFROM liquidity_depth l\nJOIN exchanges e ON e.id = l.exchange_id\nWHERE $__timeFilter(l.ts) AND e.name = '$exchange' AND l.symbol = '$symbol'\nGROUP BY 1\nORDER BY 1"
+        }
+      ],
+      "interval": "2m",
+      "maxDataPoints": 300,
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": 3600000,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisLabel": "",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "median",
+            "p5",
+            "p1",
+            "min",
+            "stdDev"
+          ],
+          "sortBy": "Median",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 5,
+      "gridPos": {
+        "x": 12,
+        "y": 13,
+        "w": 12,
+        "h": 11
+      }
+    },
+    {
+      "type": "row",
+      "title": "Execution",
+      "collapsed": false,
+      "panels": [],
+      "id": 6,
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Median slippage by order size (bps)",
+      "description": "Average of buy and sell vs mid, without fees. Sizes the book could not fill are not stored, so cost covers only the snapshots that could fill. Read it together with fill rate. Grafana percentiles are wrong when a line has gaps, so the legend leaves them out.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT\n  $__timeGroupAlias(s.ts, $__interval),\n  '$' || TO_CHAR(s.trade_amount, 'FM999,999,999') AS metric,\n  PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (s.buy_slippage_bps + s.sell_slippage_bps) / 2) AS value\nFROM slippage s\nJOIN exchanges e ON e.id = s.exchange_id\nWHERE $__timeFilter(s.ts) AND e.name = '$exchange' AND s.symbol = '$symbol' AND s.buy_feasible AND s.sell_feasible\nGROUP BY 1, s.trade_amount\nORDER BY 1, s.trade_amount"
+        }
+      ],
+      "interval": "2m",
+      "maxDataPoints": 300,
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": 3600000,
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisLabel": "",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "median",
+            "min",
+            "max",
+            "stdDev"
+          ],
+          "sortBy": "Median",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 7,
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 12,
+        "h": 11
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Fill rate by order size",
+      "description": "Share of order book snapshots deep enough to fill the order on both sides.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH books AS (\n  SELECT $__timeGroup(l.ts, $__interval) AS time, COUNT(*) AS n\n  FROM liquidity_depth l\n  JOIN exchanges e ON e.id = l.exchange_id\n  WHERE $__timeFilter(l.ts) AND e.name = '$exchange' AND l.symbol = '$symbol'\n  GROUP BY 1\n), sizes AS (\n  SELECT UNNEST(ARRAY[1000, 10000, 50000, 100000, 500000, 5000000, 10000000]) AS trade_amount\n), fills AS (\n  SELECT $__timeGroup(s.ts, $__interval) AS time, s.trade_amount, COUNT(*) AS n\n  FROM slippage s\n  JOIN exchanges e ON e.id = s.exchange_id\n  WHERE $__timeFilter(s.ts) AND e.name = '$exchange' AND s.symbol = '$symbol' AND s.buy_feasible AND s.sell_feasible\n  GROUP BY 1, 2\n)\nSELECT b.time, '$' || TO_CHAR(z.trade_amount, 'FM999,999,999') AS metric, COALESCE(f.n, 0) * 100.0 / b.n AS value\nFROM books b\nCROSS JOIN sizes z\nLEFT JOIN fills f ON f.time = b.time AND f.trade_amount = z.trade_amount\nORDER BY 1, z.trade_amount"
+        }
+      ],
+      "interval": "2m",
+      "maxDataPoints": 300,
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": 3600000,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisLabel": "",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 0,
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "median",
+            "p5",
+            "p1",
+            "min",
+            "stdDev"
+          ],
+          "sortBy": "Median",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 8,
+      "gridPos": {
+        "x": 12,
+        "y": 25,
+        "w": 12,
+        "h": 11
+      }
+    }
+  ]
 }

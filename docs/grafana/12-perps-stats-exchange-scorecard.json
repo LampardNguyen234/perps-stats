@@ -1,0 +1,653 @@
+{
+  "uid": "perps-scorecard",
+  "title": "12. Perps Exchange Scorecard",
+  "tags": [
+    "perps-stats",
+    "overview"
+  ],
+  "schemaVersion": 42,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "timezone": "utc",
+  "refresh": "",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": [
+      {
+        "type": "datasource",
+        "name": "datasource",
+        "label": "Data source",
+        "query": "grafana-postgresql-datasource",
+        "refresh": 1,
+        "regex": "/^perps-stats$/",
+        "multi": false,
+        "includeAll": false,
+        "options": [],
+        "current": {},
+        "hide": 2,
+        "description": "Always the data source named perps-stats"
+      },
+      {
+        "type": "query",
+        "name": "exchanges",
+        "label": "Exchanges",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${datasource}"
+        },
+        "query": "SELECT name FROM exchanges ORDER BY name",
+        "definition": "SELECT name FROM exchanges ORDER BY name",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "regex": "",
+        "sort": 0,
+        "options": [],
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      },
+      {
+        "type": "query",
+        "name": "symbols",
+        "label": "Symbols",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${datasource}"
+        },
+        "query": "SELECT DISTINCT symbol FROM liquidity_depth WHERE $__timeFilter(ts) ORDER BY symbol",
+        "definition": "SELECT DISTINCT symbol FROM liquidity_depth WHERE $__timeFilter(ts) ORDER BY symbol",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "regex": "",
+        "sort": 0,
+        "options": [],
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      },
+      {
+        "type": "custom",
+        "name": "size",
+        "label": "Order size",
+        "multi": false,
+        "includeAll": false,
+        "query": "$1k : 1000,$10k : 10000,$50k : 50000,$100k : 100000,$500k : 500000,$5M : 5000000,$10M : 10000000",
+        "options": [
+          {
+            "text": "$1k",
+            "value": "1000",
+            "selected": false
+          },
+          {
+            "text": "$10k",
+            "value": "10000",
+            "selected": true
+          },
+          {
+            "text": "$50k",
+            "value": "50000",
+            "selected": false
+          },
+          {
+            "text": "$100k",
+            "value": "100000",
+            "selected": false
+          },
+          {
+            "text": "$500k",
+            "value": "500000",
+            "selected": false
+          },
+          {
+            "text": "$5M",
+            "value": "5000000",
+            "selected": false
+          },
+          {
+            "text": "$10M",
+            "value": "10000000",
+            "selected": false
+          }
+        ],
+        "current": {
+          "text": "$10k",
+          "value": "10000"
+        }
+      },
+      {
+        "type": "custom",
+        "name": "withFees",
+        "label": "Include taker fee",
+        "multi": false,
+        "includeAll": false,
+        "query": "true,false",
+        "options": [
+          {
+            "text": "true",
+            "value": "true",
+            "selected": true
+          },
+          {
+            "text": "false",
+            "value": "false",
+            "selected": false
+          }
+        ],
+        "current": {
+          "text": "true",
+          "value": "true"
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Perps dashboards",
+      "tags": [
+        "perps-stats"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "icon": "external link",
+      "tooltip": "",
+      "url": ""
+    }
+  ],
+  "panels": [
+    {
+      "type": "table",
+      "title": "Exchange ranking",
+      "description": "Each market is ranked on its own, then averaged, because exchanges list different symbols. Cheapest, tightest and deepest: share of the exchange's markets where it is first. Depth is within 10 bps and is understated for APIs that return a short book. Rank 1 is best.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH ob AS (\n  SELECT o.exchange_id, o.symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (o.best_ask - o.best_bid) / ((o.best_ask + o.best_bid) / 2) * 10000) AS spread\n  FROM orderbooks o\n  JOIN exchanges e ON e.id = o.exchange_id\n  WHERE $__timeFilter(o.ts) AND e.name IN ($exchanges) AND o.symbol IN ($symbols)\n  GROUP BY 1, 2\n), ld AS (\n  SELECT l.exchange_id, l.symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY l.bid_10bps + l.ask_10bps) AS depth, COUNT(*) AS books\n  FROM liquidity_depth l\n  JOIN exchanges e ON e.id = l.exchange_id\n  WHERE $__timeFilter(l.ts) AND e.name IN ($exchanges) AND l.symbol IN ($symbols)\n  GROUP BY 1, 2\n), sl AS (\n  SELECT s.exchange_id, s.symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (s.buy_slippage_bps + s.sell_slippage_bps) / 2) + CASE WHEN '$withFees' = 'true' THEN e.taker_fee * 10000 ELSE 0 END AS cost, COUNT(*) AS fills\n  FROM slippage s\n  JOIN exchanges e ON e.id = s.exchange_id\n  WHERE $__timeFilter(s.ts) AND e.name IN ($exchanges) AND s.symbol IN ($symbols) AND s.buy_feasible AND s.sell_feasible AND s.trade_amount = $size\n  GROUP BY 1, 2, e.taker_fee\n), m AS (  -- cost counts only if at least half of the snapshots could fill the order\n  SELECT e.name AS exchange, ld.symbol, ob.spread, ld.depth, COALESCE(sl.fills, 0) * 100.0 / ld.books AS fill,\n    CASE WHEN sl.fills * 2 >= ld.books THEN sl.cost END AS cost\n  FROM ld JOIN exchanges e ON e.id = ld.exchange_id\n  LEFT JOIN ob USING (exchange_id, symbol)\n  LEFT JOIN sl USING (exchange_id, symbol)\n)\n, k AS (\n  SELECT m.*,\n    RANK() OVER (PARTITION BY symbol ORDER BY spread NULLS LAST) AS r_spread,\n    RANK() OVER (PARTITION BY symbol ORDER BY depth DESC NULLS LAST) AS r_depth,\n    RANK() OVER (PARTITION BY symbol ORDER BY cost NULLS LAST) AS r_cost,\n    COUNT(*) OVER (PARTITION BY symbol) AS peers\n  FROM m\n)\nSELECT exchange AS \"Exchange\", COUNT(*) AS \"Markets\",\n  AVG((r_cost = 1 AND cost IS NOT NULL)::int) * 100 AS \"Cheapest\", AVG(r_cost) AS \"Avg cost rank\",\n  AVG((r_spread = 1)::int) * 100 AS \"Tightest spread\", AVG(r_spread) AS \"Avg spread rank\",\n  AVG((r_depth = 1)::int) * 100 AS \"Deepest\", AVG(r_depth) AS \"Avg depth rank\",\n  AVG(fill) AS \"Fill rate\", AVG(peers) AS \"Avg exchanges\"\nFROM k GROUP BY 1 ORDER BY 4"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "Cheapest|Tightest spread|Deepest"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-red",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    },
+                    {
+                      "color": "orange",
+                      "value": 10
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 20
+                    },
+                    {
+                      "color": "green",
+                      "value": 35
+                    },
+                    {
+                      "color": "dark-green",
+                      "value": 50
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "Avg.*"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Fill rate"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-red",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 25
+                    },
+                    {
+                      "color": "orange",
+                      "value": 50
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 75
+                    },
+                    {
+                      "color": "green",
+                      "value": 95
+                    },
+                    {
+                      "color": "dark-green",
+                      "value": 100
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "id": 1,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 15
+      }
+    },
+    {
+      "type": "table",
+      "title": "Best exchange per market for a ${size:text} order",
+      "description": "Can fill: exchanges that could fill the order in at least half of the snapshots. Only those compete on cost.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH ob AS (\n  SELECT o.exchange_id, o.symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (o.best_ask - o.best_bid) / ((o.best_ask + o.best_bid) / 2) * 10000) AS spread\n  FROM orderbooks o\n  JOIN exchanges e ON e.id = o.exchange_id\n  WHERE $__timeFilter(o.ts) AND e.name IN ($exchanges) AND o.symbol IN ($symbols)\n  GROUP BY 1, 2\n), ld AS (\n  SELECT l.exchange_id, l.symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY l.bid_10bps + l.ask_10bps) AS depth, COUNT(*) AS books\n  FROM liquidity_depth l\n  JOIN exchanges e ON e.id = l.exchange_id\n  WHERE $__timeFilter(l.ts) AND e.name IN ($exchanges) AND l.symbol IN ($symbols)\n  GROUP BY 1, 2\n), sl AS (\n  SELECT s.exchange_id, s.symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (s.buy_slippage_bps + s.sell_slippage_bps) / 2) + CASE WHEN '$withFees' = 'true' THEN e.taker_fee * 10000 ELSE 0 END AS cost, COUNT(*) AS fills\n  FROM slippage s\n  JOIN exchanges e ON e.id = s.exchange_id\n  WHERE $__timeFilter(s.ts) AND e.name IN ($exchanges) AND s.symbol IN ($symbols) AND s.buy_feasible AND s.sell_feasible AND s.trade_amount = $size\n  GROUP BY 1, 2, e.taker_fee\n), m AS (  -- cost counts only if at least half of the snapshots could fill the order\n  SELECT e.name AS exchange, ld.symbol, ob.spread, ld.depth, COALESCE(sl.fills, 0) * 100.0 / ld.books AS fill,\n    CASE WHEN sl.fills * 2 >= ld.books THEN sl.cost END AS cost\n  FROM ld JOIN exchanges e ON e.id = ld.exchange_id\n  LEFT JOIN ob USING (exchange_id, symbol)\n  LEFT JOIN sl USING (exchange_id, symbol)\n)\nSELECT symbol AS \"Symbol\",\n  (ARRAY_AGG(exchange ORDER BY cost) FILTER (WHERE cost IS NOT NULL))[1] AS \"Cheapest\", MIN(cost) AS \"Cost (bps)\",\n  (ARRAY_AGG(exchange ORDER BY cost) FILTER (WHERE cost IS NOT NULL))[2] AS \"Second\", (ARRAY_AGG(cost ORDER BY cost) FILTER (WHERE cost IS NOT NULL))[2] AS \"Second cost (bps)\",\n  (ARRAY_AGG(exchange ORDER BY depth DESC))[1] AS \"Deepest\", MAX(depth) AS \"Depth within 10 bps\",\n  COUNT(cost) AS \"Can fill\", COUNT(*) AS \"Exchanges\"\nFROM m GROUP BY 1 ORDER BY MAX(depth) DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open ${__value.text}",
+                    "url": "/d/perps-symbol-slippage?var-symbol=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*bps\\)"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Depth within 10 bps"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "id": 2,
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 24,
+        "h": 16
+      }
+    },
+    {
+      "type": "table",
+      "title": "Cost of a ${size:text} order by market (bps)",
+      "description": "Empty: not collected, or filled less than half of the time.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH ob AS (\n  SELECT o.exchange_id, o.symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (o.best_ask - o.best_bid) / ((o.best_ask + o.best_bid) / 2) * 10000) AS spread\n  FROM orderbooks o\n  JOIN exchanges e ON e.id = o.exchange_id\n  WHERE $__timeFilter(o.ts) AND e.name IN ($exchanges) AND o.symbol IN ($symbols)\n  GROUP BY 1, 2\n), ld AS (\n  SELECT l.exchange_id, l.symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY l.bid_10bps + l.ask_10bps) AS depth, COUNT(*) AS books\n  FROM liquidity_depth l\n  JOIN exchanges e ON e.id = l.exchange_id\n  WHERE $__timeFilter(l.ts) AND e.name IN ($exchanges) AND l.symbol IN ($symbols)\n  GROUP BY 1, 2\n), sl AS (\n  SELECT s.exchange_id, s.symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (s.buy_slippage_bps + s.sell_slippage_bps) / 2) + CASE WHEN '$withFees' = 'true' THEN e.taker_fee * 10000 ELSE 0 END AS cost, COUNT(*) AS fills\n  FROM slippage s\n  JOIN exchanges e ON e.id = s.exchange_id\n  WHERE $__timeFilter(s.ts) AND e.name IN ($exchanges) AND s.symbol IN ($symbols) AND s.buy_feasible AND s.sell_feasible AND s.trade_amount = $size\n  GROUP BY 1, 2, e.taker_fee\n), m AS (  -- cost counts only if at least half of the snapshots could fill the order\n  SELECT e.name AS exchange, ld.symbol, ob.spread, ld.depth, COALESCE(sl.fills, 0) * 100.0 / ld.books AS fill,\n    CASE WHEN sl.fills * 2 >= ld.books THEN sl.cost END AS cost\n  FROM ld JOIN exchanges e ON e.id = ld.exchange_id\n  LEFT JOIN ob USING (exchange_id, symbol)\n  LEFT JOIN sl USING (exchange_id, symbol)\n)\nSELECT symbol AS \"Symbol\", exchange AS \"Exchange\", cost AS value FROM m ORDER BY symbol, exchange"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "rowField": "Symbol",
+            "columnField": "Exchange",
+            "valueField": "value",
+            "emptyValue": "null"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "color-background",
+              "mode": "gradient"
+            },
+            "filterable": false
+          },
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "dark-green",
+                "value": null
+              },
+              {
+                "color": "semi-dark-green",
+                "value": 0.5
+              },
+              {
+                "color": "green",
+                "value": 1
+              },
+              {
+                "color": "yellow",
+                "value": 5
+              },
+              {
+                "color": "orange",
+                "value": 10
+              },
+              {
+                "color": "red",
+                "value": 20
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "",
+                  "color": "transparent",
+                  "index": 0
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol\\Exchange"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Symbol"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open ${__value.text}",
+                    "url": "/d/perps-symbol-slippage?var-symbol=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol\\Exchange"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Symbol"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto"
+                }
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 95
+              },
+              {
+                "id": "unit",
+                "value": "string"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "hyperliquid"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 100
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "id": 3,
+      "gridPos": {
+        "x": 0,
+        "y": 31,
+        "w": 24,
+        "h": 20
+      }
+    }
+  ]
+}

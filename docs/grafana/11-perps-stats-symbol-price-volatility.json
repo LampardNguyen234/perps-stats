@@ -1,0 +1,727 @@
+{
+  "uid": "perps-symbol-volatility",
+  "title": "11. Perps Symbol Price & Volatility",
+  "tags": [
+    "perps-stats",
+    "comparison"
+  ],
+  "schemaVersion": 42,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "timezone": "utc",
+  "refresh": "",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "timepicker": {},
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": [
+      {
+        "type": "datasource",
+        "name": "datasource",
+        "label": "Data source",
+        "query": "grafana-postgresql-datasource",
+        "refresh": 1,
+        "regex": "/^perps-stats$/",
+        "multi": false,
+        "includeAll": false,
+        "options": [],
+        "current": {},
+        "hide": 2,
+        "description": "Always the data source named perps-stats"
+      },
+      {
+        "type": "query",
+        "name": "symbol",
+        "label": "Symbol",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${datasource}"
+        },
+        "query": "SELECT DISTINCT symbol FROM liquidity_depth WHERE $__timeFilter(ts) ORDER BY symbol",
+        "definition": "SELECT DISTINCT symbol FROM liquidity_depth WHERE $__timeFilter(ts) ORDER BY symbol",
+        "refresh": 2,
+        "multi": false,
+        "includeAll": false,
+        "regex": "",
+        "sort": 0,
+        "options": [],
+        "current": {
+          "text": "BTC",
+          "value": "BTC"
+        }
+      },
+      {
+        "type": "query",
+        "name": "exchanges",
+        "label": "Exchanges",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${datasource}"
+        },
+        "query": "SELECT name FROM exchanges ORDER BY name",
+        "definition": "SELECT name FROM exchanges ORDER BY name",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "regex": "",
+        "sort": 0,
+        "options": [],
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      },
+      {
+        "type": "query",
+        "name": "candle",
+        "label": "Candles",
+        "description": "Candle intervals stored for this market. Default: the shortest one.",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${datasource}"
+        },
+        "query": "SELECT k.interval FROM klines k JOIN exchanges e ON e.id = k.exchange_id WHERE $__timeFilter(k.ts) AND e.name IN ($exchanges) AND k.symbol = '$symbol' GROUP BY 1 ORDER BY k.interval::interval",
+        "definition": "SELECT k.interval FROM klines k JOIN exchanges e ON e.id = k.exchange_id WHERE $__timeFilter(k.ts) AND e.name IN ($exchanges) AND k.symbol = '$symbol' GROUP BY 1 ORDER BY k.interval::interval",
+        "refresh": 2,
+        "multi": false,
+        "includeAll": false,
+        "regex": "",
+        "sort": 0,
+        "options": [],
+        "current": {}
+      }
+    ]
+  },
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Perps dashboards",
+      "tags": [
+        "perps-stats"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "icon": "external link",
+      "tooltip": "",
+      "url": ""
+    }
+  ],
+  "panels": [
+    {
+      "type": "table",
+      "title": "$symbol price action by exchange ($candle candles)",
+      "description": "Realized volatility is annualized. Many candles without trades make an exchange look calmer than it is. Compare values only at the same candle interval.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH r AS (\n  SELECT e.name AS exchange, k.ts, k.volume * k.close_price AS usd, k.high_price, k.low_price, k.open_price, EXTRACT(epoch FROM k.interval::interval) AS secs,\n    -- only between adjacent candles, a gap would count as one large move\n    CASE WHEN LAG(k.ts) OVER w = k.ts - k.interval::interval AND k.close_price > 0 THEN LN(k.close_price / NULLIF(LAG(k.close_price) OVER w, 0)) END AS ret\n  FROM klines k\n  JOIN exchanges e ON e.id = k.exchange_id\n  WHERE $__timeFilter(k.ts) AND e.name IN ($exchanges) AND k.symbol = '$symbol' AND k.interval = '$candle'\n  WINDOW w AS (PARTITION BY k.exchange_id ORDER BY k.ts)\n)\nSELECT exchange AS \"Exchange\", SQRT(AVG(ret * ret * 31536000 / secs)) * 100 AS \"Realized volatility\", MAX(ABS(ret)) * 10000 AS \"Largest move (bps)\", PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY (high_price - low_price) / NULLIF(open_price, 0) * 10000) AS \"Median range (bps)\",\n  SUM(usd) AS \"Traded volume\", AVG((usd = 0)::int) * 100 AS \"Candles without trades\", COUNT(*) AS \"Candles\"\nFROM r GROUP BY 1 ORDER BY 5 DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Realized volatility"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*bps.*"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Traded volume"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Candles without trades"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-green",
+                      "value": null
+                    },
+                    {
+                      "color": "semi-dark-green",
+                      "value": 5
+                    },
+                    {
+                      "color": "green",
+                      "value": 15
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 30
+                    },
+                    {
+                      "color": "orange",
+                      "value": 50
+                    },
+                    {
+                      "color": "red",
+                      "value": 75
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Candles"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "locale"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "id": 1,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 14
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "$symbol close price",
+      "description": "",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT\n  -- bucket is a whole number of candles, so every bar covers the same time\n  to_timestamp(FLOOR(EXTRACT(epoch FROM k.ts) / b.secs) * b.secs) AS \"time\",\n  e.name AS metric,\n  (ARRAY_AGG(k.close_price ORDER BY k.ts DESC))[1] AS value\nFROM klines k\nJOIN exchanges e ON e.id = k.exchange_id\nCROSS JOIN LATERAL (SELECT EXTRACT(epoch FROM k.interval::interval) AS candle) c\nCROSS JOIN LATERAL (SELECT GREATEST(CEIL($__interval_ms / 1000.0 / c.candle), 1) * c.candle AS secs) b\nWHERE $__timeFilter(k.ts) AND e.name IN ($exchanges) AND k.symbol = '$symbol' AND k.interval = '$candle'\nGROUP BY 1, 2\nORDER BY 1, 2"
+        }
+      ],
+      "interval": "1m",
+      "maxDataPoints": 300,
+      "fieldConfig": {
+        "defaults": {
+          "unit": "prefix:$",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": 3600000,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisLabel": "",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lighter"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pacifica"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#A16A3A"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "risex"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF5CCD"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "qfex"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00D1B2"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "min",
+            "max"
+          ],
+          "sortBy": "Last *",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 2,
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 14
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "$symbol realized volatility (annualized)",
+      "description": "From $candle returns. Points with less than half of their candles are left out. Longer candles give noisier points.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH r AS (\n  SELECT e.name AS exchange, k.ts, k.volume * k.close_price AS usd, k.high_price, k.low_price, k.open_price, EXTRACT(epoch FROM k.interval::interval) AS secs,\n    -- only between adjacent candles, a gap would count as one large move\n    CASE WHEN LAG(k.ts) OVER w = k.ts - k.interval::interval AND k.close_price > 0 THEN LN(k.close_price / NULLIF(LAG(k.close_price) OVER w, 0)) END AS ret\n  FROM klines k\n  JOIN exchanges e ON e.id = k.exchange_id\n  WHERE $__timeFilter(k.ts) AND e.name IN ($exchanges) AND k.symbol = '$symbol' AND k.interval = '$candle'\n  WINDOW w AS (PARTITION BY k.exchange_id ORDER BY k.ts)\n)\nSELECT $__timeGroupAlias(ts, $__interval), exchange AS metric, SQRT(AVG(ret * ret * 31536000 / secs)) * 100 AS value\nFROM r GROUP BY 1, 2 HAVING SUM(secs) FILTER (WHERE ret IS NOT NULL) >= $__interval_ms / 2000.0 ORDER BY 1"
+        }
+      ],
+      "interval": "4h",
+      "maxDataPoints": 300,
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": 3600000,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisLabel": "",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lighter"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pacifica"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#A16A3A"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "risex"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF5CCD"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "qfex"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00D1B2"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "median",
+            "p95",
+            "p99",
+            "max",
+            "stdDev"
+          ],
+          "sortBy": "Median",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 3,
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 12,
+        "h": 15
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "$symbol traded volume",
+      "description": "Base volume x close, summed per bar.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT\n  $__timeGroupAlias(k.ts, $__interval),\n  e.name AS metric,\n  SUM(k.volume * k.close_price) AS value\nFROM klines k\nJOIN exchanges e ON e.id = k.exchange_id\nWHERE $__timeFilter(k.ts) AND e.name IN ($exchanges) AND k.symbol = '$symbol' AND k.interval = '$candle'\nGROUP BY 1, 2\nORDER BY 1, 2"
+        }
+      ],
+      "interval": "1h",
+      "maxDataPoints": 300,
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 60,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": 3600000,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "axisLabel": "",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lighter"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pacifica"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#A16A3A"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "risex"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF5CCD"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "qfex"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00D1B2"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "median",
+            "p5",
+            "p1",
+            "min",
+            "stdDev"
+          ],
+          "sortBy": "Median",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 4,
+      "gridPos": {
+        "x": 12,
+        "y": 28,
+        "w": 12,
+        "h": 15
+      }
+    }
+  ]
+}

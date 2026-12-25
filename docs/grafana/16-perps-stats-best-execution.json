@@ -1,0 +1,900 @@
+{
+  "uid": "perps-best-execution",
+  "title": "16. Perps Best Execution",
+  "tags": [
+    "perps-stats",
+    "overview"
+  ],
+  "schemaVersion": 42,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "timezone": "utc",
+  "refresh": "",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Perps dashboards",
+      "tags": [
+        "perps-stats"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "icon": "external link",
+      "tooltip": "",
+      "url": ""
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "datasource",
+        "name": "datasource",
+        "label": "Data source",
+        "query": "grafana-postgresql-datasource",
+        "refresh": 1,
+        "regex": "/^perps-stats$/",
+        "multi": false,
+        "includeAll": false,
+        "options": [],
+        "current": {},
+        "hide": 2,
+        "description": "Always the data source named perps-stats"
+      },
+      {
+        "type": "query",
+        "name": "exchanges",
+        "label": "Exchanges",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${datasource}"
+        },
+        "query": "SELECT name FROM exchanges ORDER BY name",
+        "definition": "SELECT name FROM exchanges ORDER BY name",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "regex": "",
+        "sort": 0,
+        "options": [],
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      },
+      {
+        "type": "query",
+        "name": "symbols",
+        "label": "Symbols",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${datasource}"
+        },
+        "query": "SELECT DISTINCT symbol FROM liquidity_depth WHERE $__timeFilter(ts) ORDER BY symbol",
+        "definition": "SELECT DISTINCT symbol FROM liquidity_depth WHERE $__timeFilter(ts) ORDER BY symbol",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "regex": "",
+        "sort": 0,
+        "options": [],
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      },
+      {
+        "type": "custom",
+        "name": "withFees",
+        "label": "Include taker fee",
+        "multi": false,
+        "includeAll": false,
+        "query": "true,false",
+        "options": [
+          {
+            "text": "true",
+            "value": "true",
+            "selected": true
+          },
+          {
+            "text": "false",
+            "value": "false",
+            "selected": false
+          }
+        ],
+        "current": {
+          "text": "true",
+          "value": "true"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Cheapest exchange by order size, with cost (bps)",
+      "description": "Lowest median cost among exchanges that fill the order at least half of the time. Empty: nobody does. Cost is the average of buying and selling, with the taker fee when it is switched on. Markets on a single exchange are left out.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH bk AS (\n  SELECT l.exchange_id, e.name AS exchange, CASE WHEN '$withFees' = 'true' THEN e.taker_fee * 10000 ELSE 0 END AS fee, l.symbol, COUNT(*) AS books, COUNT(*) OVER (PARTITION BY l.symbol) AS peers\n  FROM liquidity_depth l\n  JOIN exchanges e ON e.id = l.exchange_id\n  WHERE $__timeFilter(l.ts) AND e.name IN ($exchanges) AND l.symbol IN ($symbols)\n  GROUP BY 1, 2, 3, 4\n), s AS (  -- every order that could fill, ranked against the other exchanges in the same snapshot\n  SELECT bk.exchange, bk.symbol, bk.books, s.ts, s.trade_amount::int AS size, (s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee AS cost,\n    MIN((s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee) OVER w AS best, ROW_NUMBER() OVER w AS n\n  FROM bk\n  JOIN slippage s ON s.exchange_id = bk.exchange_id AND s.symbol = bk.symbol\n  WHERE $__timeFilter(s.ts) AND s.buy_feasible AND s.sell_feasible AND bk.peers > 1\n  WINDOW w AS (PARTITION BY s.symbol, s.ts, s.trade_amount ORDER BY (s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee)\n), m AS (\n  SELECT symbol, size, exchange, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY cost) AS cost, SUM((cost = best)::int) AS wins, COUNT(*) * 2 >= MAX(books) AS fills, SUM(SUM((n = 1)::int)) OVER (PARTITION BY symbol, size) AS snapshots\n  FROM s GROUP BY 1, 2, 3\n), top AS (  -- cost counts only if at least half of the snapshots could fill the order\n  SELECT DISTINCT ON (symbol, size) * FROM m WHERE fills ORDER BY symbol, size, cost\n)\nSELECT symbol AS \"Symbol\",\n  MAX(exchange || '  ' || ROUND(cost::numeric, 2)) FILTER (WHERE size = 1000) AS \"$1k\",\n  MAX(exchange || '  ' || ROUND(cost::numeric, 2)) FILTER (WHERE size = 10000) AS \"$10k\",\n  MAX(exchange || '  ' || ROUND(cost::numeric, 2)) FILTER (WHERE size = 50000) AS \"$50k\",\n  MAX(exchange || '  ' || ROUND(cost::numeric, 2)) FILTER (WHERE size = 100000) AS \"$100k\",\n  MAX(exchange || '  ' || ROUND(cost::numeric, 2)) FILTER (WHERE size = 500000) AS \"$500k\",\n  MAX(exchange || '  ' || ROUND(cost::numeric, 2)) FILTER (WHERE size = 5000000) AS \"$5M\",\n  MAX(exchange || '  ' || ROUND(cost::numeric, 2)) FILTER (WHERE size = 10000000) AS \"$10M\"\nFROM top GROUP BY 1 ORDER BY MIN(cost) FILTER (WHERE size = 100000) NULLS LAST, 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open ${__value.text}",
+                    "url": "/d/perps-symbol-slippage?var-symbol=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 90
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 18
+      }
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "How often that exchange is the cheapest",
+      "description": "For the exchange named above: share of snapshots where it was the cheapest at that moment. Low: the best place keeps changing, so check before each order.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH bk AS (\n  SELECT l.exchange_id, e.name AS exchange, CASE WHEN '$withFees' = 'true' THEN e.taker_fee * 10000 ELSE 0 END AS fee, l.symbol, COUNT(*) AS books, COUNT(*) OVER (PARTITION BY l.symbol) AS peers\n  FROM liquidity_depth l\n  JOIN exchanges e ON e.id = l.exchange_id\n  WHERE $__timeFilter(l.ts) AND e.name IN ($exchanges) AND l.symbol IN ($symbols)\n  GROUP BY 1, 2, 3, 4\n), s AS (  -- every order that could fill, ranked against the other exchanges in the same snapshot\n  SELECT bk.exchange, bk.symbol, bk.books, s.ts, s.trade_amount::int AS size, (s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee AS cost,\n    MIN((s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee) OVER w AS best, ROW_NUMBER() OVER w AS n\n  FROM bk\n  JOIN slippage s ON s.exchange_id = bk.exchange_id AND s.symbol = bk.symbol\n  WHERE $__timeFilter(s.ts) AND s.buy_feasible AND s.sell_feasible AND bk.peers > 1\n  WINDOW w AS (PARTITION BY s.symbol, s.ts, s.trade_amount ORDER BY (s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee)\n), m AS (\n  SELECT symbol, size, exchange, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY cost) AS cost, SUM((cost = best)::int) AS wins, COUNT(*) * 2 >= MAX(books) AS fills, SUM(SUM((n = 1)::int)) OVER (PARTITION BY symbol, size) AS snapshots\n  FROM s GROUP BY 1, 2, 3\n), top AS (  -- cost counts only if at least half of the snapshots could fill the order\n  SELECT DISTINCT ON (symbol, size) * FROM m WHERE fills ORDER BY symbol, size, cost\n)\nSELECT symbol AS \"Symbol\",\n  MAX(wins * 100.0 / snapshots) FILTER (WHERE size = 1000) AS \"$1k\",\n  MAX(wins * 100.0 / snapshots) FILTER (WHERE size = 10000) AS \"$10k\",\n  MAX(wins * 100.0 / snapshots) FILTER (WHERE size = 50000) AS \"$50k\",\n  MAX(wins * 100.0 / snapshots) FILTER (WHERE size = 100000) AS \"$100k\",\n  MAX(wins * 100.0 / snapshots) FILTER (WHERE size = 500000) AS \"$500k\",\n  MAX(wins * 100.0 / snapshots) FILTER (WHERE size = 5000000) AS \"$5M\",\n  MAX(wins * 100.0 / snapshots) FILTER (WHERE size = 10000000) AS \"$10M\"\nFROM top GROUP BY 1 ORDER BY MIN(cost) FILTER (WHERE size = 100000) NULLS LAST, 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open ${__value.text}",
+                    "url": "/d/perps-symbol-slippage?var-symbol=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(\\$1k|\\$10k|\\$50k|\\$100k|\\$500k|\\$5M|\\$10M)$/"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-red",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 20
+                    },
+                    {
+                      "color": "orange",
+                      "value": 35
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 50
+                    },
+                    {
+                      "color": "green",
+                      "value": 70
+                    },
+                    {
+                      "color": "dark-green",
+                      "value": 90
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 18
+      }
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Share of its markets where an exchange is cheapest",
+      "description": "Out of all snapshots of the markets it lists. Not filling the order counts as not cheapest. Exchanges with the same cost all count. Cost is the average of buying and selling, with the taker fee when it is switched on. Markets on a single exchange are left out.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH bk AS (\n  SELECT l.exchange_id, e.name AS exchange, CASE WHEN '$withFees' = 'true' THEN e.taker_fee * 10000 ELSE 0 END AS fee, l.symbol, COUNT(*) AS books, COUNT(*) OVER (PARTITION BY l.symbol) AS peers\n  FROM liquidity_depth l\n  JOIN exchanges e ON e.id = l.exchange_id\n  WHERE $__timeFilter(l.ts) AND e.name IN ($exchanges) AND l.symbol IN ($symbols)\n  GROUP BY 1, 2, 3, 4\n), s AS (  -- every order that could fill, ranked against the other exchanges in the same snapshot\n  SELECT bk.exchange, bk.symbol, bk.books, s.ts, s.trade_amount::int AS size, (s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee AS cost,\n    MIN((s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee) OVER w AS best, ROW_NUMBER() OVER w AS n\n  FROM bk\n  JOIN slippage s ON s.exchange_id = bk.exchange_id AND s.symbol = bk.symbol\n  WHERE $__timeFilter(s.ts) AND s.buy_feasible AND s.sell_feasible AND bk.peers > 1\n  WINDOW w AS (PARTITION BY s.symbol, s.ts, s.trade_amount ORDER BY (s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee)\n), b AS (\n  SELECT exchange, SUM(books) AS books, COUNT(*) AS markets FROM bk WHERE peers > 1 GROUP BY 1\n), z AS (\n  SELECT exchange, size, SUM((cost = best)::int) AS wins, COUNT(*) AS fills, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY cost - best) AS extra FROM s GROUP BY 1, 2\n)\nSELECT b.exchange AS \"Exchange\", b.markets AS \"Markets\",\n  COALESCE(MAX(z.wins) FILTER (WHERE z.size = 1000), 0) * 100.0 / MAX(b.books) AS \"$1k\",\n  COALESCE(MAX(z.wins) FILTER (WHERE z.size = 10000), 0) * 100.0 / MAX(b.books) AS \"$10k\",\n  COALESCE(MAX(z.wins) FILTER (WHERE z.size = 50000), 0) * 100.0 / MAX(b.books) AS \"$50k\",\n  COALESCE(MAX(z.wins) FILTER (WHERE z.size = 100000), 0) * 100.0 / MAX(b.books) AS \"$100k\",\n  COALESCE(MAX(z.wins) FILTER (WHERE z.size = 500000), 0) * 100.0 / MAX(b.books) AS \"$500k\",\n  COALESCE(MAX(z.wins) FILTER (WHERE z.size = 5000000), 0) * 100.0 / MAX(b.books) AS \"$5M\",\n  COALESCE(MAX(z.wins) FILTER (WHERE z.size = 10000000), 0) * 100.0 / MAX(b.books) AS \"$10M\"\nFROM b LEFT JOIN z USING (exchange) GROUP BY b.exchange, b.markets ORDER BY SUM(z.wins) DESC NULLS LAST"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Exchange"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(\\$1k|\\$10k|\\$50k|\\$100k|\\$500k|\\$5M|\\$10M)$/"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-red",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    },
+                    {
+                      "color": "orange",
+                      "value": 10
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 20
+                    },
+                    {
+                      "color": "green",
+                      "value": 35
+                    },
+                    {
+                      "color": "dark-green",
+                      "value": 50
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 24,
+        "h": 16
+      }
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "Extra cost over the cheapest exchange (bps)",
+      "description": "Median, compared in the same snapshot: the price of always trading on this exchange. Counts only orders it could fill, so read it with the fill rate.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH bk AS (\n  SELECT l.exchange_id, e.name AS exchange, CASE WHEN '$withFees' = 'true' THEN e.taker_fee * 10000 ELSE 0 END AS fee, l.symbol, COUNT(*) AS books, COUNT(*) OVER (PARTITION BY l.symbol) AS peers\n  FROM liquidity_depth l\n  JOIN exchanges e ON e.id = l.exchange_id\n  WHERE $__timeFilter(l.ts) AND e.name IN ($exchanges) AND l.symbol IN ($symbols)\n  GROUP BY 1, 2, 3, 4\n), s AS (  -- every order that could fill, ranked against the other exchanges in the same snapshot\n  SELECT bk.exchange, bk.symbol, bk.books, s.ts, s.trade_amount::int AS size, (s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee AS cost,\n    MIN((s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee) OVER w AS best, ROW_NUMBER() OVER w AS n\n  FROM bk\n  JOIN slippage s ON s.exchange_id = bk.exchange_id AND s.symbol = bk.symbol\n  WHERE $__timeFilter(s.ts) AND s.buy_feasible AND s.sell_feasible AND bk.peers > 1\n  WINDOW w AS (PARTITION BY s.symbol, s.ts, s.trade_amount ORDER BY (s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee)\n), b AS (\n  SELECT exchange, SUM(books) AS books, COUNT(*) AS markets FROM bk WHERE peers > 1 GROUP BY 1\n), z AS (\n  SELECT exchange, size, SUM((cost = best)::int) AS wins, COUNT(*) AS fills, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY cost - best) AS extra FROM s GROUP BY 1, 2\n)\nSELECT b.exchange AS \"Exchange\",\n  MAX(z.extra) FILTER (WHERE z.size = 1000) AS \"$1k\",\n  MAX(z.extra) FILTER (WHERE z.size = 10000) AS \"$10k\",\n  MAX(z.extra) FILTER (WHERE z.size = 50000) AS \"$50k\",\n  MAX(z.extra) FILTER (WHERE z.size = 100000) AS \"$100k\",\n  MAX(z.extra) FILTER (WHERE z.size = 500000) AS \"$500k\",\n  MAX(z.extra) FILTER (WHERE z.size = 5000000) AS \"$5M\",\n  MAX(z.extra) FILTER (WHERE z.size = 10000000) AS \"$10M\"\nFROM b LEFT JOIN z USING (exchange) GROUP BY b.exchange, b.markets ORDER BY MAX(z.extra) FILTER (WHERE z.size = 10000) NULLS LAST"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Exchange"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(\\$1k|\\$10k|\\$50k|\\$100k|\\$500k|\\$5M|\\$10M)$/"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-green",
+                      "value": null
+                    },
+                    {
+                      "color": "semi-dark-green",
+                      "value": 0.5
+                    },
+                    {
+                      "color": "green",
+                      "value": 1
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 2
+                    },
+                    {
+                      "color": "orange",
+                      "value": 5
+                    },
+                    {
+                      "color": "red",
+                      "value": 10
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 12,
+        "h": 13
+      }
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Fill rate",
+      "description": "Share of snapshots where the exchange could fill the order, buying and selling.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH bk AS (\n  SELECT l.exchange_id, e.name AS exchange, CASE WHEN '$withFees' = 'true' THEN e.taker_fee * 10000 ELSE 0 END AS fee, l.symbol, COUNT(*) AS books, COUNT(*) OVER (PARTITION BY l.symbol) AS peers\n  FROM liquidity_depth l\n  JOIN exchanges e ON e.id = l.exchange_id\n  WHERE $__timeFilter(l.ts) AND e.name IN ($exchanges) AND l.symbol IN ($symbols)\n  GROUP BY 1, 2, 3, 4\n), s AS (  -- every order that could fill, ranked against the other exchanges in the same snapshot\n  SELECT bk.exchange, bk.symbol, bk.books, s.ts, s.trade_amount::int AS size, (s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee AS cost,\n    MIN((s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee) OVER w AS best, ROW_NUMBER() OVER w AS n\n  FROM bk\n  JOIN slippage s ON s.exchange_id = bk.exchange_id AND s.symbol = bk.symbol\n  WHERE $__timeFilter(s.ts) AND s.buy_feasible AND s.sell_feasible AND bk.peers > 1\n  WINDOW w AS (PARTITION BY s.symbol, s.ts, s.trade_amount ORDER BY (s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee)\n), b AS (\n  SELECT exchange, SUM(books) AS books, COUNT(*) AS markets FROM bk WHERE peers > 1 GROUP BY 1\n), z AS (\n  SELECT exchange, size, SUM((cost = best)::int) AS wins, COUNT(*) AS fills, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY cost - best) AS extra FROM s GROUP BY 1, 2\n)\nSELECT b.exchange AS \"Exchange\",\n  COALESCE(MAX(z.fills) FILTER (WHERE z.size = 1000), 0) * 100.0 / MAX(b.books) AS \"$1k\",\n  COALESCE(MAX(z.fills) FILTER (WHERE z.size = 10000), 0) * 100.0 / MAX(b.books) AS \"$10k\",\n  COALESCE(MAX(z.fills) FILTER (WHERE z.size = 50000), 0) * 100.0 / MAX(b.books) AS \"$50k\",\n  COALESCE(MAX(z.fills) FILTER (WHERE z.size = 100000), 0) * 100.0 / MAX(b.books) AS \"$100k\",\n  COALESCE(MAX(z.fills) FILTER (WHERE z.size = 500000), 0) * 100.0 / MAX(b.books) AS \"$500k\",\n  COALESCE(MAX(z.fills) FILTER (WHERE z.size = 5000000), 0) * 100.0 / MAX(b.books) AS \"$5M\",\n  COALESCE(MAX(z.fills) FILTER (WHERE z.size = 10000000), 0) * 100.0 / MAX(b.books) AS \"$10M\"\nFROM b LEFT JOIN z USING (exchange) GROUP BY b.exchange, b.markets ORDER BY SUM(z.fills) DESC NULLS LAST"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Exchange"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(\\$1k|\\$10k|\\$50k|\\$100k|\\$500k|\\$5M|\\$10M)$/"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-red",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 25
+                    },
+                    {
+                      "color": "orange",
+                      "value": 50
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 75
+                    },
+                    {
+                      "color": "green",
+                      "value": 95
+                    },
+                    {
+                      "color": "dark-green",
+                      "value": 100
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 52,
+        "w": 12,
+        "h": 13
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Share of orders where each exchange is cheapest",
+      "description": "All markets and all order sizes together, each counted once per snapshot.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH bk AS (\n  SELECT l.exchange_id, e.name AS exchange, CASE WHEN '$withFees' = 'true' THEN e.taker_fee * 10000 ELSE 0 END AS fee, l.symbol, COUNT(*) AS books, COUNT(*) OVER (PARTITION BY l.symbol) AS peers\n  FROM liquidity_depth l\n  JOIN exchanges e ON e.id = l.exchange_id\n  WHERE $__timeFilter(l.ts) AND e.name IN ($exchanges) AND l.symbol IN ($symbols)\n  GROUP BY 1, 2, 3, 4\n), s AS (  -- every order that could fill, ranked against the other exchanges in the same snapshot\n  SELECT bk.exchange, bk.symbol, bk.books, s.ts, s.trade_amount::int AS size, (s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee AS cost,\n    MIN((s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee) OVER w AS best, ROW_NUMBER() OVER w AS n\n  FROM bk\n  JOIN slippage s ON s.exchange_id = bk.exchange_id AND s.symbol = bk.symbol\n  WHERE $__timeFilter(s.ts) AND s.buy_feasible AND s.sell_feasible AND bk.peers > 1\n  WINDOW w AS (PARTITION BY s.symbol, s.ts, s.trade_amount ORDER BY (s.buy_slippage_bps + s.sell_slippage_bps) / 2 + bk.fee)\n)\nSELECT $__timeGroupAlias(ts, $__interval), exchange AS metric, SUM((cost = best)::int) * 100.0 / SUM(SUM((n = 1)::int)) OVER (PARTITION BY $__timeGroup(ts, $__interval)) AS value\nFROM s GROUP BY 1, 2 ORDER BY 1"
+        }
+      ],
+      "interval": "2m",
+      "maxDataPoints": 300,
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "lineInterpolation": "linear",
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": 3600000,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisLabel": "",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lighter"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pacifica"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#A16A3A"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "risex"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF5CCD"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "qfex"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00D1B2"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "median",
+            "p5",
+            "p95",
+            "min",
+            "max",
+            "stdDev"
+          ],
+          "sortBy": "Median",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 6,
+      "gridPos": {
+        "x": 0,
+        "y": 65,
+        "w": 24,
+        "h": 15
+      }
+    }
+  ]
+}

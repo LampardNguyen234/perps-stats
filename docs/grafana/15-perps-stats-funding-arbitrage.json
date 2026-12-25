@@ -1,0 +1,950 @@
+{
+  "uid": "perps-funding-arbitrage",
+  "title": "15. Perps Funding Arbitrage",
+  "tags": [
+    "perps-stats",
+    "overview"
+  ],
+  "schemaVersion": 42,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "timezone": "utc",
+  "refresh": "",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "timepicker": {},
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Perps dashboards",
+      "tags": [
+        "perps-stats"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "icon": "external link",
+      "tooltip": "",
+      "url": ""
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "datasource",
+        "name": "datasource",
+        "label": "Data source",
+        "query": "grafana-postgresql-datasource",
+        "refresh": 1,
+        "regex": "/^perps-stats$/",
+        "multi": false,
+        "includeAll": false,
+        "options": [],
+        "current": {},
+        "hide": 2,
+        "description": "Always the data source named perps-stats"
+      },
+      {
+        "type": "query",
+        "name": "exchanges",
+        "label": "Exchanges",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${datasource}"
+        },
+        "query": "SELECT name FROM exchanges ORDER BY name",
+        "definition": "SELECT name FROM exchanges ORDER BY name",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "regex": "",
+        "sort": 0,
+        "options": [],
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      },
+      {
+        "type": "query",
+        "name": "symbols",
+        "label": "Symbols",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${datasource}"
+        },
+        "query": "SELECT DISTINCT symbol FROM liquidity_depth WHERE $__timeFilter(ts) ORDER BY symbol",
+        "definition": "SELECT DISTINCT symbol FROM liquidity_depth WHERE $__timeFilter(ts) ORDER BY symbol",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "regex": "",
+        "sort": 0,
+        "options": [],
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Fastest payback: days to earn back costs, by size per leg",
+      "description": "The 100 pairs that pay back soonest at $10k per leg. A market can show up more than once. Long APR, Short APR and Gap: average settled funding over the time range. Latest gap: the last settlement on each, red when it has reversed. Days held: share of UTC days when the short side paid more than the long side. Smaller OI: open interest of the smaller of the two markets. $1k to $10M: days of funding needed to pay for opening and closing both legs at that size per leg, with taker fees and slippage from the last 24 hours of the range; empty if one of them cannot fill it. Not included: price moves between the two exchanges, margin and liquidation. Past funding may not continue.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH f AS (\n  SELECT f.exchange_id, f.symbol, SUM(f.rate) / SUM(f.funding_interval_hours) * 876000 AS apr,\n    (ARRAY_AGG(f.rate_1h ORDER BY f.ts DESC))[1] * 876000 AS latest\n  FROM funding_rates f\n  JOIN exchanges e ON e.id = f.exchange_id\n  WHERE $__timeFilter(f.ts) AND e.name IN ($exchanges) AND f.symbol IN ($symbols)\n  GROUP BY 1, 2  -- drop exchanges with less than half of the range, their average is not comparable\n  HAVING SUM(f.funding_interval_hours) >= EXTRACT(epoch FROM $__timeTo()::timestamptz - $__timeFrom()::timestamptz) / 3600 / 2\n), pairs AS (\n  SELECT s.symbol, l.exchange_id AS long_id, s.exchange_id AS short_id, l.apr AS long_apr, s.apr AS short_apr, s.apr - l.apr AS gap, s.latest - l.latest AS latest_gap\n  FROM f s JOIN f l ON l.symbol = s.symbol AND l.exchange_id <> s.exchange_id\n  WHERE s.apr > l.apr\n), chosen AS (\n  SELECT * FROM pairs\n), daily AS (\n  SELECT f.exchange_id, f.symbol, DATE_TRUNC('day', f.ts AT TIME ZONE 'UTC') AS day, SUM(f.rate) / SUM(f.funding_interval_hours) AS rate\n  FROM funding_rates f\n  WHERE $__timeFilter(f.ts) AND f.symbol IN ($symbols)\n  GROUP BY 1, 2, 3\n), books AS (  -- trading costs use the last 24 hours of the range: what it costs now, and quick to read on long ranges\n  SELECT exchange_id, symbol, COUNT(*) AS n FROM liquidity_depth\n  WHERE ts > $__timeTo()::timestamptz - interval '24 hours' AND ts <= $__timeTo()::timestamptz AND symbol IN ($symbols)\n  GROUP BY 1, 2\n), cost AS (  -- open and close one leg: one buy, one sell and two taker fees. Counts only if at least half of the snapshots could fill the order\n  SELECT s.exchange_id, s.symbol, s.trade_amount::int AS size,\n    PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY s.buy_slippage_bps + s.sell_slippage_bps) + 2 * e.taker_fee * 10000 AS bps\n  FROM slippage s\n  JOIN exchanges e ON e.id = s.exchange_id\n  JOIN books b ON b.exchange_id = s.exchange_id AND b.symbol = s.symbol\n  WHERE s.ts > $__timeTo()::timestamptz - interval '24 hours' AND s.ts <= $__timeTo()::timestamptz AND s.symbol IN ($symbols) AND s.buy_feasible AND s.sell_feasible\n  GROUP BY 1, 2, 3, e.taker_fee, b.n HAVING COUNT(*) * 2 >= b.n\n), leg AS (  -- one row per market keeps the joins below small\n  SELECT exchange_id, symbol, MAX(bps) FILTER (WHERE size = 1000) AS c1000, MAX(bps) FILTER (WHERE size = 10000) AS c10000, MAX(bps) FILTER (WHERE size = 50000) AS c50000, MAX(bps) FILTER (WHERE size = 100000) AS c100000, MAX(bps) FILTER (WHERE size = 500000) AS c500000, MAX(bps) FILTER (WHERE size = 5000000) AS c5000000, MAX(bps) FILTER (WHERE size = 10000000) AS c10000000\n  FROM cost GROUP BY 1, 2\n), oi AS (\n  SELECT exchange_id, symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY open_interest_notional) AS oi FROM tickers\n  WHERE ts > $__timeTo()::timestamptz - interval '24 hours' AND ts <= $__timeTo()::timestamptz AND symbol IN ($symbols)\n  GROUP BY 1, 2\n), held AS (\n  SELECT p.symbol, p.long_id, p.short_id, AVG((s.rate > l.rate)::int) * 100 AS held\n  FROM chosen p\n  JOIN daily l ON l.symbol = p.symbol AND l.exchange_id = p.long_id\n  JOIN daily s ON s.symbol = p.symbol AND s.exchange_id = p.short_id AND s.day = l.day\n  GROUP BY 1, 2, 3\n)\nSELECT p.symbol AS \"Symbol\", el.name AS \"Long on\", p.long_apr AS \"Long APR\", es.name AS \"Short on\", p.short_apr AS \"Short APR\", p.gap AS \"Gap\", p.latest_gap AS \"Latest gap\",\n  h.held AS \"Days held\", LEAST(ol.oi, os.oi) AS \"Smaller OI\",\n  -- days: a gap of 1% APR earns 100 / 365 bps a day\n  (l.c1000 + s.c1000) / (p.gap * 100 / 365) AS \"$1k\",\n  (l.c10000 + s.c10000) / (p.gap * 100 / 365) AS \"$10k\",\n  (l.c50000 + s.c50000) / (p.gap * 100 / 365) AS \"$50k\",\n  (l.c100000 + s.c100000) / (p.gap * 100 / 365) AS \"$100k\",\n  (l.c500000 + s.c500000) / (p.gap * 100 / 365) AS \"$500k\",\n  (l.c5000000 + s.c5000000) / (p.gap * 100 / 365) AS \"$5M\",\n  (l.c10000000 + s.c10000000) / (p.gap * 100 / 365) AS \"$10M\"\nFROM chosen p\nJOIN exchanges el ON el.id = p.long_id\nJOIN exchanges es ON es.id = p.short_id\nLEFT JOIN held h USING (symbol, long_id, short_id)\nLEFT JOIN oi ol ON ol.symbol = p.symbol AND ol.exchange_id = p.long_id\nLEFT JOIN oi os ON os.symbol = p.symbol AND os.exchange_id = p.short_id\nLEFT JOIN leg l ON l.symbol = p.symbol AND l.exchange_id = p.long_id\nLEFT JOIN leg s ON s.symbol = p.symbol AND s.exchange_id = p.short_id\nWHERE l.c10000 + s.c10000 IS NOT NULL\nORDER BY \"$10k\" LIMIT 100"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open ${__value.text}",
+                    "url": "/d/perps-symbol-funding?var-symbol=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(Long APR|Short APR)$/"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-green",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": -25
+                    },
+                    {
+                      "color": "transparent",
+                      "value": -5
+                    },
+                    {
+                      "color": "orange",
+                      "value": 5
+                    },
+                    {
+                      "color": "red",
+                      "value": 25
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(Gap)$/"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(Latest gap)$/"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "transparent",
+                      "value": 0
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(Days held)$/"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-red",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 50
+                    },
+                    {
+                      "color": "orange",
+                      "value": 60
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 70
+                    },
+                    {
+                      "color": "green",
+                      "value": 85
+                    },
+                    {
+                      "color": "dark-green",
+                      "value": 95
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(Smaller OI)$/"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(\\$1k|\\$10k|\\$50k|\\$100k|\\$500k|\\$5M|\\$10M)$/"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-green",
+                      "value": null
+                    },
+                    {
+                      "color": "semi-dark-green",
+                      "value": 1
+                    },
+                    {
+                      "color": "green",
+                      "value": 3
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 7
+                    },
+                    {
+                      "color": "orange",
+                      "value": 14
+                    },
+                    {
+                      "color": "red",
+                      "value": 30
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 18
+      }
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Widest funding gap per market",
+      "description": "The exchange pair with the largest gap for each market, whatever it costs to trade. Long APR, Short APR and Gap: average settled funding over the time range. Latest gap: the last settlement on each, red when it has reversed. Days held: share of UTC days when the short side paid more than the long side. Smaller OI: open interest of the smaller of the two markets. $1k to $10M: days of funding needed to pay for opening and closing both legs at that size per leg, with taker fees and slippage from the last 24 hours of the range; empty if one of them cannot fill it. Not included: price moves between the two exchanges, margin and liquidation. Past funding may not continue.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "WITH f AS (\n  SELECT f.exchange_id, f.symbol, SUM(f.rate) / SUM(f.funding_interval_hours) * 876000 AS apr,\n    (ARRAY_AGG(f.rate_1h ORDER BY f.ts DESC))[1] * 876000 AS latest\n  FROM funding_rates f\n  JOIN exchanges e ON e.id = f.exchange_id\n  WHERE $__timeFilter(f.ts) AND e.name IN ($exchanges) AND f.symbol IN ($symbols)\n  GROUP BY 1, 2  -- drop exchanges with less than half of the range, their average is not comparable\n  HAVING SUM(f.funding_interval_hours) >= EXTRACT(epoch FROM $__timeTo()::timestamptz - $__timeFrom()::timestamptz) / 3600 / 2\n), pairs AS (\n  SELECT s.symbol, l.exchange_id AS long_id, s.exchange_id AS short_id, l.apr AS long_apr, s.apr AS short_apr, s.apr - l.apr AS gap, s.latest - l.latest AS latest_gap\n  FROM f s JOIN f l ON l.symbol = s.symbol AND l.exchange_id <> s.exchange_id\n  WHERE s.apr > l.apr\n), chosen AS (\n  SELECT DISTINCT ON (symbol) * FROM pairs ORDER BY symbol, gap DESC\n), daily AS (\n  SELECT f.exchange_id, f.symbol, DATE_TRUNC('day', f.ts AT TIME ZONE 'UTC') AS day, SUM(f.rate) / SUM(f.funding_interval_hours) AS rate\n  FROM funding_rates f\n  WHERE $__timeFilter(f.ts) AND f.symbol IN ($symbols)\n  GROUP BY 1, 2, 3\n), books AS (  -- trading costs use the last 24 hours of the range: what it costs now, and quick to read on long ranges\n  SELECT exchange_id, symbol, COUNT(*) AS n FROM liquidity_depth\n  WHERE ts > $__timeTo()::timestamptz - interval '24 hours' AND ts <= $__timeTo()::timestamptz AND symbol IN ($symbols)\n  GROUP BY 1, 2\n), cost AS (  -- open and close one leg: one buy, one sell and two taker fees. Counts only if at least half of the snapshots could fill the order\n  SELECT s.exchange_id, s.symbol, s.trade_amount::int AS size,\n    PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY s.buy_slippage_bps + s.sell_slippage_bps) + 2 * e.taker_fee * 10000 AS bps\n  FROM slippage s\n  JOIN exchanges e ON e.id = s.exchange_id\n  JOIN books b ON b.exchange_id = s.exchange_id AND b.symbol = s.symbol\n  WHERE s.ts > $__timeTo()::timestamptz - interval '24 hours' AND s.ts <= $__timeTo()::timestamptz AND s.symbol IN ($symbols) AND s.buy_feasible AND s.sell_feasible\n  GROUP BY 1, 2, 3, e.taker_fee, b.n HAVING COUNT(*) * 2 >= b.n\n), leg AS (  -- one row per market keeps the joins below small\n  SELECT exchange_id, symbol, MAX(bps) FILTER (WHERE size = 1000) AS c1000, MAX(bps) FILTER (WHERE size = 10000) AS c10000, MAX(bps) FILTER (WHERE size = 50000) AS c50000, MAX(bps) FILTER (WHERE size = 100000) AS c100000, MAX(bps) FILTER (WHERE size = 500000) AS c500000, MAX(bps) FILTER (WHERE size = 5000000) AS c5000000, MAX(bps) FILTER (WHERE size = 10000000) AS c10000000\n  FROM cost GROUP BY 1, 2\n), oi AS (\n  SELECT exchange_id, symbol, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY open_interest_notional) AS oi FROM tickers\n  WHERE ts > $__timeTo()::timestamptz - interval '24 hours' AND ts <= $__timeTo()::timestamptz AND symbol IN ($symbols)\n  GROUP BY 1, 2\n), held AS (\n  SELECT p.symbol, p.long_id, p.short_id, AVG((s.rate > l.rate)::int) * 100 AS held\n  FROM chosen p\n  JOIN daily l ON l.symbol = p.symbol AND l.exchange_id = p.long_id\n  JOIN daily s ON s.symbol = p.symbol AND s.exchange_id = p.short_id AND s.day = l.day\n  GROUP BY 1, 2, 3\n)\nSELECT p.symbol AS \"Symbol\", el.name AS \"Long on\", p.long_apr AS \"Long APR\", es.name AS \"Short on\", p.short_apr AS \"Short APR\", p.gap AS \"Gap\", p.latest_gap AS \"Latest gap\",\n  h.held AS \"Days held\", LEAST(ol.oi, os.oi) AS \"Smaller OI\",\n  -- days: a gap of 1% APR earns 100 / 365 bps a day\n  (l.c1000 + s.c1000) / (p.gap * 100 / 365) AS \"$1k\",\n  (l.c10000 + s.c10000) / (p.gap * 100 / 365) AS \"$10k\",\n  (l.c50000 + s.c50000) / (p.gap * 100 / 365) AS \"$50k\",\n  (l.c100000 + s.c100000) / (p.gap * 100 / 365) AS \"$100k\",\n  (l.c500000 + s.c500000) / (p.gap * 100 / 365) AS \"$500k\",\n  (l.c5000000 + s.c5000000) / (p.gap * 100 / 365) AS \"$5M\",\n  (l.c10000000 + s.c10000000) / (p.gap * 100 / 365) AS \"$10M\"\nFROM chosen p\nJOIN exchanges el ON el.id = p.long_id\nJOIN exchanges es ON es.id = p.short_id\nLEFT JOIN held h USING (symbol, long_id, short_id)\nLEFT JOIN oi ol ON ol.symbol = p.symbol AND ol.exchange_id = p.long_id\nLEFT JOIN oi os ON os.symbol = p.symbol AND os.exchange_id = p.short_id\nLEFT JOIN leg l ON l.symbol = p.symbol AND l.exchange_id = p.long_id\nLEFT JOIN leg s ON s.symbol = p.symbol AND s.exchange_id = p.short_id\nORDER BY p.gap DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 62,
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Symbol"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open ${__value.text}",
+                    "url": "/d/perps-symbol-funding?var-symbol=${__value.text}&${__url_time_range}"
+                  }
+                ]
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(Long APR|Short APR)$/"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-green",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": -25
+                    },
+                    {
+                      "color": "transparent",
+                      "value": -5
+                    },
+                    {
+                      "color": "orange",
+                      "value": 5
+                    },
+                    {
+                      "color": "red",
+                      "value": 25
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(Gap)$/"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(Latest gap)$/"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "transparent",
+                      "value": 0
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(Days held)$/"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-red",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 50
+                    },
+                    {
+                      "color": "orange",
+                      "value": 60
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 70
+                    },
+                    {
+                      "color": "green",
+                      "value": 85
+                    },
+                    {
+                      "color": "dark-green",
+                      "value": 95
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(Smaller OI)$/"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(\\$1k|\\$10k|\\$50k|\\$100k|\\$500k|\\$5M|\\$10M)$/"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "dark-green",
+                      "value": null
+                    },
+                    {
+                      "color": "semi-dark-green",
+                      "value": 1
+                    },
+                    {
+                      "color": "green",
+                      "value": 3
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 7
+                    },
+                    {
+                      "color": "orange",
+                      "value": 14
+                    },
+                    {
+                      "color": "red",
+                      "value": 30
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "",
+                        "color": "transparent",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 18
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Funding earned by the 10 widest pairs, before costs",
+      "description": "Long exchange / short exchange, percent of the size of one leg. A steady rise is a dependable gap; one jump is a single event.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${datasource}"
+      },
+      "transparent": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH f AS (\n  SELECT f.exchange_id, f.symbol, SUM(f.rate) / SUM(f.funding_interval_hours) * 876000 AS apr,\n    (ARRAY_AGG(f.rate_1h ORDER BY f.ts DESC))[1] * 876000 AS latest\n  FROM funding_rates f\n  JOIN exchanges e ON e.id = f.exchange_id\n  WHERE $__timeFilter(f.ts) AND e.name IN ($exchanges) AND f.symbol IN ($symbols)\n  GROUP BY 1, 2  -- drop exchanges with less than half of the range, their average is not comparable\n  HAVING SUM(f.funding_interval_hours) >= EXTRACT(epoch FROM $__timeTo()::timestamptz - $__timeFrom()::timestamptz) / 3600 / 2\n), pairs AS (\n  SELECT s.symbol, l.exchange_id AS long_id, s.exchange_id AS short_id, l.apr AS long_apr, s.apr AS short_apr, s.apr - l.apr AS gap, s.latest - l.latest AS latest_gap\n  FROM f s JOIN f l ON l.symbol = s.symbol AND l.exchange_id <> s.exchange_id\n  WHERE s.apr > l.apr\n), chosen AS (\n  SELECT * FROM (SELECT DISTINCT ON (symbol) * FROM pairs ORDER BY symbol, gap DESC) w ORDER BY gap DESC LIMIT 10\n), legs AS (  -- the short leg receives the rate, the long leg pays it\n  SELECT p.symbol, p.long_id, p.short_id, f.ts, SUM(CASE WHEN f.exchange_id = p.short_id THEN f.rate ELSE -f.rate END) AS earned\n  FROM chosen p\n  JOIN funding_rates f ON f.symbol = p.symbol AND f.exchange_id IN (p.long_id, p.short_id) AND $__timeFilter(f.ts)\n  GROUP BY 1, 2, 3, 4\n)\nSELECT g.ts AS time, g.symbol || ': ' || el.name || ' / ' || es.name AS metric, SUM(g.earned) OVER (PARTITION BY g.symbol ORDER BY g.ts) * 100 AS value\nFROM legs g\nJOIN exchanges el ON el.id = g.long_id\nJOIN exchanges es ON es.id = g.short_id\nORDER BY 1"
+        }
+      ],
+      "interval": "2m",
+      "maxDataPoints": 300,
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "lineInterpolation": "stepAfter",
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": 43200000,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisLabel": "",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 3
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "min",
+            "max"
+          ],
+          "sortBy": "Last *",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 3,
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 24,
+        "h": 15
+      }
+    }
+  ]
+}
